@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <style name="Theme.MyApplication" parent="android:Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowBackground">@color/app_window_bg_light</item>
+        <item name="android:windowSplashScreenBackground">@color/app_window_bg_light</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@color/ic_launcher_bg_ivory</item>
+    </style>
+</resources>

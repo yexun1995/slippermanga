@@ -1,0 +1,6 @@
+{
+  "name": "拖鞋漫画",
+  "description": "支持 Waifu2x 与 Anime4K 本地画质提升、OPDS/LANraragi/WebDAV/SMBv3 挂载、目录文件浏览、封面生成及高度自定义手势的沉浸式漫画阅读器。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
