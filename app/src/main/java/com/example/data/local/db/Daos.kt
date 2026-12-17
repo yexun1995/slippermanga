@@ -204,6 +204,12 @@ interface BookshelfNodeDao {
     @Query("DELETE FROM bookshelf_nodes WHERE sourceId = :sourceId AND parentPath = :parentPath")
     suspend fun deleteBySourceAndParent(sourceId: String, parentPath: String)
 
+    @Query("DELETE FROM bookshelf_nodes WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<String>)
+
+    @Query("DELETE FROM bookshelf_nodes WHERE sourceId = :sourceId AND parentPath IN (:parentPaths)")
+    suspend fun deleteBySourceAndParents(sourceId: String, parentPaths: List<String>)
+
     @Query("UPDATE bookshelf_nodes SET coverPath = :coverPath WHERE linkedMangaId = :mangaId")
     suspend fun updateCoverPathByMangaId(mangaId: String, coverPath: String?)
 

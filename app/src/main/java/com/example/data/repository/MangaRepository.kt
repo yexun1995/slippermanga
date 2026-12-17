@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.DocumentsContract
 import androidx.documentfile.provider.DocumentFile
+import androidx.room.withTransaction
 import com.example.data.cache.CacheManager
 import com.example.data.cache.CacheStats
 import com.example.data.cache.CoverGenerator
@@ -40,6 +41,7 @@ import com.example.data.remote.SeekableByteSource
 import com.example.data.remote.SmbMangaClient
 import com.example.data.remote.WebDavClient
 import com.example.util.NaturalSort
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -173,7 +175,7 @@ class MangaRepository(
 
     /**
      * Ensures any source with showInBookshelf=true that has not yet built its bookshelf_nodes
-     * (e.g. after DB v3 -> v4 upgrade) populates its directory structure automatically.
+     * (e.g. after DB v3 -> v4 upgrade) populates its surface directory structure automatically.
      */
     suspend fun ensureMissingBookshelfStructuresBuilt() = withContext(Dispatchers.IO) {
         val sources = sourceDao.getAllSourcesOnce()
@@ -182,7 +184,9 @@ class MangaRepository(
                 val existingNodes = nodeDao.getNodesBySourceOnce(src.id)
                 val needsOpdsUpgrade = src.protocol == SourceProtocol.OPDS &&
                     existingNodes.any { it.nodeKind == BookshelfNodeKind.OPDS_SUBSECTION }
-                if (existingNodes.isEmpty() || needsOpdsUpgrade) {
+                if (existingNodes.isEmpty()) {
+                    syncBookshelfSurfaceForSource(src.id)
+                } else if (needsOpdsUpgrade) {
                     syncBookshelfStructureForSource(src.id, maxDepth = 4)
                 }
             }
@@ -191,26 +195,43 @@ class MangaRepository(
 
     suspend fun addAndSyncSource(source: LibrarySourceEntity): Result<Int> = withContext(Dispatchers.IO) {
         sourceDao.upsertSource(source)
-        syncSource(source.id)
+        if (source.showInBookshelf || source.protocol == SourceProtocol.LOCAL_SAF) {
+            syncBookshelfSurfaceForSource(source.id)
+        } else {
+            nodeDao.deleteBySource(source.id)
+            testSourceConnection(source).map { 0 }
+        }
     }
 
     /**
-     * Mounts a network directory WITHOUT crawling covers upfront.
-     * If showInBookshelf=true, fetches the lightweight file/folder hierarchy into bookshelf_nodes
-     * so the directory appears immediately on the bookshelf; covers are acquired only for the
-     * currently viewed directory or on demand.
+     * Mounts a network directory WITHOUT crawling deep trees or covers upfront.
+     * For directory protocols with showInBookshelf=true, performs ONE connection/listing
+     * of the top-level surface directory so the source mounts immediately; deeper folders
+     * and covers are scanned progressively while browsing.
      */
     suspend fun addNetworkSourceQuick(source: LibrarySourceEntity): Result<String> = withContext(Dispatchers.IO) {
         sourceDao.upsertSource(source)
+        if (isDirectoryProtocol(source.protocol)) {
+            val rootPath = defaultRootPath(source)
+            val listRes = listRemoteDirectory(source, rootPath, forceRefresh = true)
+            return@withContext listRes.map { rootItems ->
+                if (source.showInBookshelf) {
+                    syncBookshelfSurfaceForSource(source.id, preloadedRootEntries = rootItems)
+                } else {
+                    nodeDao.deleteBySource(source.id)
+                    sourceDao.updateSyncStats(source.id, rootItems.size, System.currentTimeMillis())
+                }
+                buildDirectoryProbeMessage(source, rootItems.size)
+            }
+        }
+
         val probe = testSourceConnection(source)
         if (probe.isSuccess) {
             if (source.showInBookshelf) {
-                syncBookshelfStructureForSource(source.id, maxDepth = 4)
+                syncBookshelfSurfaceForSource(source.id)
             } else {
                 nodeDao.deleteBySource(source.id)
                 val rootCount = when (source.protocol) {
-                    SourceProtocol.WEBDAV, SourceProtocol.SMB, SourceProtocol.FTP, SourceProtocol.HTTP_INDEX ->
-                        listRemoteDirectory(source, defaultRootPath(source)).getOrNull()?.size ?: 0
                     SourceProtocol.OPDS ->
                         opdsClient.fetchFeed(
                             source.baseUrl, source.username, source.secretCredential, source.trustSelfSignedCert
@@ -241,10 +262,45 @@ class MangaRepository(
             lastSyncedAt = existing?.lastSyncedAt ?: updated.lastSyncedAt
         )
         sourceDao.upsertSource(merged)
+        val rootChanged = existing == null ||
+            defaultRootPath(existing) != defaultRootPath(merged) ||
+            existing.protocol != merged.protocol ||
+            existing.host != merged.host ||
+            existing.shareName != merged.shareName
+
+        if (isDirectoryProtocol(merged.protocol)) {
+            val rootPath = defaultRootPath(merged)
+            val listRes = listRemoteDirectory(merged, rootPath, forceRefresh = true)
+            return@withContext listRes.map { rootItems ->
+                if (merged.showInBookshelf) {
+                    if (rootChanged) {
+                        syncBookshelfSurfaceForSource(merged.id, preloadedRootEntries = rootItems)
+                    } else {
+                        val existingCount = nodeDao.countNodesInParent(merged.id, "")
+                        if (existingCount == 0) {
+                            syncBookshelfSurfaceForSource(merged.id, preloadedRootEntries = rootItems)
+                        } else {
+                            refreshSingleBookshelfFolder(
+                                sourceId = merged.id,
+                                dirPathOrUrl = rootPath,
+                                folderName = merged.name,
+                                forceRescanFolders = false,
+                                clearSourceCache = false
+                            )
+                        }
+                    }
+                } else {
+                    nodeDao.deleteBySource(merged.id)
+                    sourceDao.updateSyncStats(merged.id, merged.itemCount, System.currentTimeMillis())
+                }
+                buildDirectoryProbeMessage(merged, rootItems.size)
+            }
+        }
+
         val probe = testSourceConnection(merged)
         if (merged.showInBookshelf) {
             if (probe.isSuccess) {
-                syncBookshelfStructureForSource(merged.id, maxDepth = 4)
+                syncBookshelfSurfaceForSource(merged.id)
             }
         } else {
             nodeDao.deleteBySource(merged.id)
@@ -287,10 +343,83 @@ class MangaRepository(
             return@withContext Result.success(0)
         }
         if (source.showInBookshelf || source.protocol == SourceProtocol.LOCAL_SAF) {
-            syncBookshelfStructureForSource(sourceId, maxDepth = 4)
+            syncBookshelfSurfaceForSource(sourceId)
         } else {
             nodeDao.deleteBySource(sourceId)
             testSourceConnection(source).map { 0 }
+        }
+    }
+
+    private fun isDirectoryProtocol(protocol: SourceProtocol): Boolean = when (protocol) {
+        SourceProtocol.LOCAL_SAF,
+        SourceProtocol.SMB,
+        SourceProtocol.WEBDAV,
+        SourceProtocol.FTP,
+        SourceProtocol.HTTP_INDEX -> true
+        else -> false
+    }
+
+    private fun buildDirectoryProbeMessage(source: LibrarySourceEntity, entryCount: Int): String = when (source.protocol) {
+        SourceProtocol.WEBDAV -> "WebDAV 连接成功: 发现 $entryCount 个条目"
+        SourceProtocol.SMB -> "${source.smbDialect.label} 连接成功: 发现 $entryCount 个条目"
+        SourceProtocol.FTP -> "FTP 连接成功: 发现 $entryCount 个条目"
+        SourceProtocol.HTTP_INDEX -> "HTTP 目录索引连接成功: 发现 $entryCount 个条目"
+        SourceProtocol.LOCAL_SAF -> "本地目录权限有效"
+        else -> "连接成功: 发现 $entryCount 个条目"
+    }
+
+    /**
+     * Fetches ONLY the top-level surface directory for file/folder sources so mounting
+     * completes immediately without multi-level recursive crawling. Subdirectories are saved
+     * with `childCountHint = -1` and scanned progressively when the user opens the bookshelf.
+     */
+    suspend fun syncBookshelfSurfaceForSource(
+        sourceId: String,
+        preloadedRootEntries: List<RemoteDirectoryItem>? = null
+    ): Result<Int> = withContext(Dispatchers.IO) {
+        val source = sourceDao.getSourceById(sourceId)
+            ?: return@withContext Result.failure(IllegalStateException("书库源不存在"))
+        if (!source.showInBookshelf && source.protocol != SourceProtocol.LOCAL_SAF) {
+            nodeDao.deleteBySource(sourceId)
+            return@withContext Result.success(0)
+        }
+        if (!isDirectoryProtocol(source.protocol)) {
+            return@withContext syncBookshelfStructureForSource(sourceId, maxDepth = 4)
+        }
+
+        runCatching {
+            cacheManager.directoryRuntimeCache.invalidateSource(sourceId)
+            val rootPath = defaultRootPath(source)
+            val rootEntries = preloadedRootEntries
+                ?: listRemoteDirectory(source, rootPath, forceRefresh = true).getOrThrow()
+            val existingById = mangaDao.getMangaBySourceOnce(sourceId).associateBy { it.id }
+            val surfacePlan = buildSurfaceNodesForDirectory(
+                source = source,
+                dirPathOrUrl = rootPath,
+                dirName = source.name,
+                parentKey = "",
+                rawEntries = rootEntries,
+                existingMangaById = existingById,
+                existingNodesByNormPath = emptyMap(),
+                forceRescanFolders = false
+            ) { id -> coverGenerator.getExistingCoverPath(id) }
+
+            val liveMangaIds = surfacePlan.mangaItems.mapTo(HashSet()) { it.id }
+            for (oldId in existingById.keys) {
+                if (oldId !in liveMangaIds) {
+                    deleteItemAndLocalCaches(oldId)
+                }
+            }
+
+            db.withTransaction {
+                nodeDao.deleteBySource(sourceId)
+                nodeDao.upsertAll(surfacePlan.nodes)
+                if (surfacePlan.mangaItems.isNotEmpty()) {
+                    mangaDao.upsertAll(surfacePlan.mangaItems)
+                }
+                sourceDao.updateSyncStats(sourceId, surfacePlan.mangaItems.size, System.currentTimeMillis())
+            }
+            surfacePlan.nodes.size
         }
     }
 
@@ -416,13 +545,16 @@ class MangaRepository(
     }
 
     /**
-     * Live-refreshes a single folder (used when entering an unexpanded deep subfolder or tapping Refresh).
-     * Never downloads archives or covers — only refreshes structure & prunes deleted children.
+     * Live-refreshes a single folder (used when entering an unexpanded folder or tapping Refresh).
+     * Performs ONE direct directory listing so newly added folders/files appear immediately,
+     * prunes deleted children/subtrees, and marks folders for progressive background inspection.
      */
     suspend fun refreshSingleBookshelfFolder(
         sourceId: String,
         dirPathOrUrl: String,
-        folderName: String
+        folderName: String,
+        forceRescanFolders: Boolean = true,
+        clearSourceCache: Boolean = true
     ): Result<List<BookshelfNodeEntity>> = withContext(Dispatchers.IO) {
         val source = sourceDao.getSourceById(sourceId)
             ?: return@withContext Result.failure(IllegalStateException("书库源不存在"))
@@ -444,10 +576,19 @@ class MangaRepository(
                         trustSelfSigned = source.trustSelfSignedCert
                     ).getOrThrow()
                     populateOpdsCrawledBookshelf(source, crawl.books, existingById, collectedNodes, collectedManga)
-                    nodeDao.deleteBySource(sourceId)
-                    nodeDao.upsertAll(collectedNodes)
-                    mangaDao.upsertAll(collectedManga)
-                    sourceDao.updateSyncStats(sourceId, collectedManga.size, System.currentTimeMillis())
+                    val liveMangaIds = collectedManga.mapTo(HashSet()) { it.id }
+                    for (oldId in existingById.keys) {
+                        if (oldId !in liveMangaIds) {
+                            deleteItemAndLocalCaches(oldId)
+                        }
+                    }
+                    db.withTransaction {
+                        nodeDao.deleteBySource(sourceId)
+                        nodeDao.upsertAll(collectedNodes)
+                        mangaDao.upsertAll(collectedManga)
+                        sourceDao.updateSyncStats(sourceId, collectedManga.size, System.currentTimeMillis())
+                    }
+                    return@runCatching collectedNodes.filter { it.parentPath == parentKey }
                 }
                 SourceProtocol.LANRARAGI -> {
                     val lrrSort = settingsRepository.preferencesFlow.first().lanraragiSortOrder
@@ -500,34 +641,218 @@ class MangaRepository(
                             )
                         )
                     }
-                    sourceDao.updateSyncStats(sourceId, collectedManga.size, System.currentTimeMillis())
+                    val liveMangaIds = collectedManga.mapTo(HashSet()) { it.id }
+                    for (oldId in existingById.keys) {
+                        if (oldId !in liveMangaIds) {
+                            deleteItemAndLocalCaches(oldId)
+                        }
+                    }
+                    db.withTransaction {
+                        nodeDao.deleteBySource(sourceId)
+                        nodeDao.upsertAll(collectedNodes)
+                        if (collectedManga.isNotEmpty()) {
+                            mangaDao.upsertAll(collectedManga)
+                        }
+                        sourceDao.updateSyncStats(sourceId, collectedManga.size, System.currentTimeMillis())
+                    }
+                    return@runCatching collectedNodes.filter { it.parentPath == parentKey }
                 }
                 else -> {
+                    if (clearSourceCache) {
+                        cacheManager.directoryRuntimeCache.invalidateSource(sourceId)
+                    } else {
+                        cacheManager.directoryRuntimeCache.invalidate(sourceId, dirPathOrUrl)
+                    }
                     val entries = listRemoteDirectory(source, dirPathOrUrl, forceRefresh = true).getOrThrow()
-                    buildHierarchyNodesRecursive(
+                    val allSourceNodes = nodeDao.getNodesBySourceOnce(sourceId)
+                    val existingParentNodes = allSourceNodes.filter { it.parentPath == parentKey }
+                    val existingNodesByNormPath = existingParentNodes
+                        .filter { it.nodeKind != BookshelfNodeKind.MANGA_MERGED_IMAGES }
+                        .associateBy { normalizeNodeKey(source.protocol, it.pathOrUrl) }
+
+                    val plan = buildSurfaceNodesForDirectory(
                         source = source,
                         dirPathOrUrl = dirPathOrUrl,
                         dirName = folderName,
                         parentKey = parentKey,
-                        depth = 0,
-                        maxDepth = 0, // Inspect 1 level + shallow peek for subdirs only
-                        preloadedEntries = entries,
+                        rawEntries = entries,
                         existingMangaById = existingById,
-                        outNodes = collectedNodes,
-                        outManga = collectedManga
-                    )
+                        existingNodesByNormPath = existingNodesByNormPath,
+                        forceRescanFolders = forceRescanFolders
+                    ) { id -> coverGenerator.getExistingCoverPath(id) }
+
+                    val liveNormalizedPaths = entries
+                        .filter { !it.name.startsWith(".") && it.name != "@eaDir" && it.name != "#recycle" }
+                        .mapTo(HashSet()) { normalizeNodeKey(source.protocol, it.fullPathOrUrl) }
+                    val hasDirectMerged = plan.nodes.any { it.nodeKind == BookshelfNodeKind.MANGA_MERGED_IMAGES }
+
+                    val removedSubtreeParentKeys = mutableListOf<String>()
+                    val removedMangaIds = mutableListOf<String>()
+                    for (oldNode in existingParentNodes) {
+                        val normOld = normalizeNodeKey(source.protocol, oldNode.pathOrUrl)
+                        when (oldNode.nodeKind) {
+                            BookshelfNodeKind.FOLDER, BookshelfNodeKind.MANGA_FOLDER_IMAGES -> {
+                                if (normOld !in liveNormalizedPaths) {
+                                    oldNode.linkedMangaId?.let { removedMangaIds.add(it) }
+                                    val (descParents, descMangaIds) = collectSubtreeDescendants(
+                                        rootParentKey = normOld,
+                                        protocol = source.protocol,
+                                        allSourceNodes = allSourceNodes
+                                    )
+                                    removedSubtreeParentKeys.addAll(descParents)
+                                    removedMangaIds.addAll(descMangaIds)
+                                }
+                            }
+                            BookshelfNodeKind.MANGA_ARCHIVE -> {
+                                if (normOld !in liveNormalizedPaths) {
+                                    oldNode.linkedMangaId?.let { removedMangaIds.add(it) }
+                                }
+                            }
+                            BookshelfNodeKind.MANGA_MERGED_IMAGES -> {
+                                if (!hasDirectMerged) {
+                                    oldNode.linkedMangaId?.let { removedMangaIds.add(it) }
+                                }
+                            }
+                            else -> Unit
+                        }
+                    }
+
+                    removedMangaIds.distinct().forEach { deleteItemAndLocalCaches(it) }
                     pruneMissingItemsInDirectory(source, dirPathOrUrl, entries)
+
+                    db.withTransaction {
+                        removedSubtreeParentKeys.distinct().chunked(400).forEach { chunk ->
+                            nodeDao.deleteBySourceAndParents(sourceId, chunk)
+                        }
+                        nodeDao.deleteBySourceAndParent(sourceId, parentKey)
+                        if (plan.nodes.isNotEmpty()) {
+                            nodeDao.upsertAll(plan.nodes)
+                        }
+                        if (plan.mangaItems.isNotEmpty()) {
+                            mangaDao.upsertAll(plan.mangaItems)
+                        }
+                        val updatedTotal = mangaDao.getMangaBySourceOnce(sourceId).size
+                        sourceDao.updateSyncStats(sourceId, updatedTotal, System.currentTimeMillis())
+                    }
+                    plan.nodes
                 }
             }
-
-            nodeDao.deleteBySourceAndParent(sourceId, parentKey)
-            val nodesForThisParent = collectedNodes.filter { it.parentPath == parentKey }
-            nodeDao.upsertAll(nodesForThisParent)
-            if (collectedManga.isNotEmpty()) {
-                mangaDao.upsertAll(collectedManga)
-            }
-            nodesForThisParent
         }
+    }
+
+    /**
+     * Progressively inspects unscanned [BookshelfNodeKind.FOLDER] nodes (with `childCountHint < 0`
+     * or when refreshing) in small batches. For SMB sources, reuses ONE SMB session for the
+     * whole batch so scanning dozens of folders finishes quickly without hammering handshakes.
+     */
+    suspend fun progressivelyScanBookshelfFolders(
+        source: LibrarySourceEntity,
+        folderNodes: List<BookshelfNodeEntity>,
+        forceRefresh: Boolean = false
+    ): Int = withContext(Dispatchers.IO) {
+        val targets = folderNodes.filter {
+            it.sourceId == source.id && it.nodeKind == BookshelfNodeKind.FOLDER
+        }
+        if (targets.isEmpty() || !isDirectoryProtocol(source.protocol)) return@withContext 0
+
+        val listingsByNodeId = LinkedHashMap<String, List<RemoteDirectoryItem>>(targets.size)
+        if (source.protocol == SourceProtocol.SMB) {
+            val uncached = mutableListOf<BookshelfNodeEntity>()
+            for (node in targets) {
+                val cached = if (!forceRefresh) {
+                    cacheManager.directoryRuntimeCache.getFresh(
+                        source.id, node.pathOrUrl, DirectoryRuntimeCache.DEFAULT_TTL_MS
+                    )
+                } else null
+                if (cached != null) {
+                    listingsByNodeId[node.id] = cached
+                } else {
+                    uncached.add(node)
+                }
+            }
+            if (uncached.isNotEmpty()) {
+                smbClient.withShareSession(
+                    host = source.host,
+                    port = source.port,
+                    shareName = source.shareName,
+                    remotePath = defaultRootPath(source),
+                    username = source.username,
+                    password = source.secretCredential,
+                    dialect = source.smbDialect
+                ) { session ->
+                    for (node in uncached) {
+                        session.listDirectory(node.pathOrUrl).onSuccess { items ->
+                            cacheManager.directoryRuntimeCache.put(source.id, node.pathOrUrl, items)
+                            listingsByNodeId[node.id] = items
+                        }
+                    }
+                }.onFailure { err ->
+                    if (err is CancellationException) throw err
+                }
+            }
+        } else {
+            for (node in targets) {
+                listRemoteDirectory(source, node.pathOrUrl, forceRefresh = forceRefresh)
+                    .getOrNull()
+                    ?.let { listingsByNodeId[node.id] = it }
+            }
+        }
+
+        if (listingsByNodeId.isEmpty()) return@withContext 0
+
+        val existingById = mangaDao.getMangaBySourceOnce(source.id).associateBy { it.id }
+        val allSourceNodes = nodeDao.getNodesBySourceOnce(source.id)
+        val liveFolderIds = allSourceNodes
+            .filter { it.nodeKind == BookshelfNodeKind.FOLDER }
+            .mapTo(HashSet()) { it.id }
+
+        val nodeIdsToDelete = mutableListOf<String>()
+        val parentPathsToClear = mutableListOf<String>()
+        val nodesToUpsert = mutableListOf<BookshelfNodeEntity>()
+        val mangaToUpsert = mutableListOf<MangaItemEntity>()
+        val mangaIdsToDelete = mutableListOf<String>()
+
+        for (node in targets) {
+            if (node.id !in liveFolderIds) continue
+            val rawEntries = listingsByNodeId[node.id] ?: continue
+            val stepPlan = planProgressiveFolderStep(
+                source = source,
+                folderNode = node,
+                rawEntries = rawEntries,
+                existingMangaById = existingById,
+                allSourceNodes = allSourceNodes,
+                forceRescanGrandchildren = forceRefresh
+            ) { id -> coverGenerator.getExistingCoverPath(id) }
+
+            nodeIdsToDelete.addAll(stepPlan.nodeIdsToDelete)
+            parentPathsToClear.addAll(stepPlan.parentPathsToClear)
+            nodesToUpsert.addAll(stepPlan.nodesToUpsert)
+            mangaToUpsert.addAll(stepPlan.mangaToUpsert)
+            mangaIdsToDelete.addAll(stepPlan.mangaIdsToDelete)
+        }
+
+        if (nodeIdsToDelete.isEmpty() && parentPathsToClear.isEmpty() && nodesToUpsert.isEmpty()) {
+            return@withContext 0
+        }
+
+        mangaIdsToDelete.distinct().forEach { deleteItemAndLocalCaches(it) }
+        db.withTransaction {
+            nodeIdsToDelete.distinct().chunked(400).forEach { chunk ->
+                nodeDao.deleteByIds(chunk)
+            }
+            parentPathsToClear.distinct().chunked(400).forEach { chunk ->
+                nodeDao.deleteBySourceAndParents(source.id, chunk)
+            }
+            if (nodesToUpsert.isNotEmpty()) {
+                nodeDao.upsertAll(nodesToUpsert)
+            }
+            if (mangaToUpsert.isNotEmpty()) {
+                mangaDao.upsertAll(mangaToUpsert)
+            }
+            val updatedTotal = mangaDao.getMangaBySourceOnce(source.id).size
+            sourceDao.updateSyncStats(source.id, updatedTotal, System.currentTimeMillis())
+        }
+        listingsByNodeId.size
     }
 
     private suspend fun buildHierarchyNodesRecursive(
@@ -1955,7 +2280,9 @@ class MangaRepository(
 
     companion object {
         fun defaultRootPathStatic(source: LibrarySourceEntity): String = when (source.protocol) {
-            SourceProtocol.SMB -> source.remotePath.trim('/')
+            SourceProtocol.SMB -> SmbMangaClient.resolveEffectiveRemotePath(
+                source.host, source.shareName, source.remotePath
+            )
             SourceProtocol.FTP -> source.remotePath.ifBlank { "/" }
             else -> LanNetworkHelper.normalizeHttpUrl(source.baseUrl)
         }
@@ -2091,6 +2418,350 @@ class MangaRepository(
                     name = seg
                 )
             }
+        }
+
+        internal data class DirectorySurfacePlan(
+            val nodes: List<BookshelfNodeEntity>,
+            val mangaItems: List<MangaItemEntity>
+        )
+
+        internal data class ProgressiveFolderPlan(
+            val nodeIdsToDelete: List<String>,
+            val parentPathsToClear: List<String>,
+            val nodesToUpsert: List<BookshelfNodeEntity>,
+            val mangaToUpsert: List<MangaItemEntity>,
+            val mangaIdsToDelete: List<String>
+        )
+
+        internal fun buildSurfaceNodesForDirectory(
+            source: LibrarySourceEntity,
+            dirPathOrUrl: String,
+            dirName: String,
+            parentKey: String,
+            rawEntries: List<RemoteDirectoryItem>,
+            existingMangaById: Map<String, MangaItemEntity>,
+            existingNodesByNormPath: Map<String, BookshelfNodeEntity>,
+            forceRescanFolders: Boolean,
+            existingCoverLookup: (String) -> String?
+        ): DirectorySurfacePlan {
+            val entries = rawEntries.filter {
+                !it.name.startsWith(".") && it.name != "@eaDir" && it.name != "#recycle"
+            }
+            val childImages = entries.filter { !it.isDirectory && NaturalSort.isImageFile(it.name) }
+                .sortedWith { a, b -> NaturalSort.compare(a.name, b.name) }
+            val childArchives = entries.filter { !it.isDirectory && NaturalSort.isArchiveFile(it.name) }
+                .sortedWith { a, b -> NaturalSort.compare(a.name, b.name) }
+            val childDirs = entries.filter { it.isDirectory }
+                .sortedWith { a, b -> NaturalSort.compare(a.name, b.name) }
+
+            val outNodes = mutableListOf<BookshelfNodeEntity>()
+            val outManga = mutableListOf<MangaItemEntity>()
+
+            if (childImages.isNotEmpty()) {
+                val mangaId = LocalSafScanner.stableId(source.id, dirPathOrUrl)
+                val old = existingMangaById[mangaId]
+                val cover = old?.coverPath?.takeIf { File(it).exists() } ?: existingCoverLookup(mangaId)
+                val displayName = if (parentKey.isEmpty()) {
+                    if (childDirs.isEmpty() && childArchives.isEmpty()) source.name else "${source.name}（散图合集）"
+                } else {
+                    "$dirName（散图合集）"
+                }
+                outNodes.add(
+                    BookshelfNodeEntity(
+                        id = LocalSafScanner.stableId(source.id, "$parentKey::merged::$dirPathOrUrl"),
+                        sourceId = source.id,
+                        parentPath = parentKey,
+                        pathOrUrl = dirPathOrUrl,
+                        name = displayName,
+                        nodeKind = BookshelfNodeKind.MANGA_MERGED_IMAGES,
+                        format = MangaFormat.FOLDER_IMAGES,
+                        sizeBytes = childImages.sumOf { it.sizeBytes },
+                        totalPages = childImages.size,
+                        linkedMangaId = mangaId,
+                        coverPath = cover
+                    )
+                )
+                outManga.add(
+                    MangaItemEntity(
+                        id = mangaId,
+                        sourceId = source.id,
+                        title = displayName,
+                        format = MangaFormat.FOLDER_IMAGES,
+                        remoteUriOrPath = dirPathOrUrl,
+                        coverPath = cover,
+                        totalPages = childImages.size,
+                        fileSizeBytes = childImages.sumOf { it.sizeBytes },
+                        lastReadPage = old?.lastReadPage ?: 0,
+                        lastReadAt = old?.lastReadAt ?: 0L,
+                        isFavorite = old?.isFavorite ?: false,
+                        isCachedComplete = old?.isCachedComplete ?: false,
+                        cachedArchivePath = old?.cachedArchivePath
+                    )
+                )
+            }
+
+            for (arc in childArchives) {
+                val mangaId = LocalSafScanner.stableId(source.id, arc.fullPathOrUrl)
+                val old = existingMangaById[mangaId]
+                val format = detectArchiveFormat(arc.name)
+                val title = arc.name.substringBeforeLast('.')
+                val cover = old?.coverPath?.takeIf { File(it).exists() } ?: existingCoverLookup(mangaId)
+                outNodes.add(
+                    BookshelfNodeEntity(
+                        id = LocalSafScanner.stableId(source.id, "$parentKey::arc::${arc.fullPathOrUrl}"),
+                        sourceId = source.id,
+                        parentPath = parentKey,
+                        pathOrUrl = arc.fullPathOrUrl,
+                        name = title,
+                        nodeKind = BookshelfNodeKind.MANGA_ARCHIVE,
+                        format = format,
+                        sizeBytes = arc.sizeBytes,
+                        linkedMangaId = mangaId,
+                        coverPath = cover
+                    )
+                )
+                outManga.add(
+                    MangaItemEntity(
+                        id = mangaId,
+                        sourceId = source.id,
+                        title = title,
+                        format = format,
+                        remoteUriOrPath = arc.fullPathOrUrl,
+                        coverPath = cover,
+                        totalPages = old?.totalPages ?: 0,
+                        fileSizeBytes = arc.sizeBytes,
+                        lastReadPage = old?.lastReadPage ?: 0,
+                        lastReadAt = old?.lastReadAt ?: 0L,
+                        isFavorite = old?.isFavorite ?: false,
+                        isCachedComplete = old?.isCachedComplete ?: false,
+                        cachedArchivePath = old?.cachedArchivePath
+                    )
+                )
+            }
+
+            for (subDir in childDirs) {
+                val normSubPath = normalizeNodeKeyStatic(source.protocol, subDir.fullPathOrUrl)
+                val existingSub = existingNodesByNormPath[normSubPath]
+                if (existingSub != null && existingSub.nodeKind == BookshelfNodeKind.MANGA_FOLDER_IMAGES) {
+                    val mangaId = existingSub.linkedMangaId ?: LocalSafScanner.stableId(source.id, subDir.fullPathOrUrl)
+                    val old = existingMangaById[mangaId]
+                    val cover = old?.coverPath?.takeIf { File(it).exists() }
+                        ?: existingSub.coverPath?.takeIf { File(it).exists() }
+                        ?: existingCoverLookup(mangaId)
+                    outNodes.add(existingSub.copy(name = subDir.name, coverPath = cover))
+                    outManga.add(
+                        old?.copy(coverPath = cover ?: old.coverPath) ?: MangaItemEntity(
+                            id = mangaId,
+                            sourceId = source.id,
+                            title = subDir.name,
+                            format = MangaFormat.FOLDER_IMAGES,
+                            remoteUriOrPath = subDir.fullPathOrUrl,
+                            coverPath = cover,
+                            totalPages = existingSub.totalPages,
+                            fileSizeBytes = existingSub.sizeBytes
+                        )
+                    )
+                } else {
+                    val hint = if (
+                        forceRescanFolders ||
+                        existingSub == null ||
+                        existingSub.nodeKind != BookshelfNodeKind.FOLDER
+                    ) {
+                        -1
+                    } else {
+                        existingSub.childCountHint
+                    }
+                    outNodes.add(
+                        BookshelfNodeEntity(
+                            id = LocalSafScanner.stableId(source.id, "$parentKey::dir::${subDir.fullPathOrUrl}"),
+                            sourceId = source.id,
+                            parentPath = parentKey,
+                            pathOrUrl = subDir.fullPathOrUrl,
+                            name = subDir.name,
+                            nodeKind = BookshelfNodeKind.FOLDER,
+                            format = MangaFormat.FOLDER_IMAGES,
+                            childCountHint = hint
+                        )
+                    )
+                }
+            }
+
+            return DirectorySurfacePlan(nodes = outNodes, mangaItems = outManga)
+        }
+
+        internal fun planProgressiveFolderStep(
+            source: LibrarySourceEntity,
+            folderNode: BookshelfNodeEntity,
+            rawEntries: List<RemoteDirectoryItem>,
+            existingMangaById: Map<String, MangaItemEntity>,
+            allSourceNodes: List<BookshelfNodeEntity>,
+            forceRescanGrandchildren: Boolean,
+            existingCoverLookup: (String) -> String?
+        ): ProgressiveFolderPlan {
+            val clean = rawEntries.filter {
+                !it.name.startsWith(".") && it.name != "@eaDir" && it.name != "#recycle"
+            }
+            val subImages = clean.filter { !it.isDirectory && NaturalSort.isImageFile(it.name) }
+                .sortedWith { a, b -> NaturalSort.compare(a.name, b.name) }
+            val subArchives = clean.filter { !it.isDirectory && NaturalSort.isArchiveFile(it.name) }
+                .sortedWith { a, b -> NaturalSort.compare(a.name, b.name) }
+            val subDirs = clean.filter { it.isDirectory }
+                .sortedWith { a, b -> NaturalSort.compare(a.name, b.name) }
+
+            val parentKey = folderNode.parentPath
+            val childParentKey = normalizeNodeKeyStatic(source.protocol, folderNode.pathOrUrl)
+
+            val nodeIdsToDelete = mutableListOf<String>()
+            val parentPathsToClear = mutableListOf<String>()
+            val nodesToUpsert = mutableListOf<BookshelfNodeEntity>()
+            val mangaToUpsert = mutableListOf<MangaItemEntity>()
+            val mangaIdsToDelete = mutableListOf<String>()
+
+            if (subImages.isNotEmpty() && subArchives.isEmpty() && subDirs.isEmpty()) {
+                val mangaId = LocalSafScanner.stableId(source.id, folderNode.pathOrUrl)
+                val old = existingMangaById[mangaId]
+                val cover = old?.coverPath?.takeIf { File(it).exists() } ?: existingCoverLookup(mangaId)
+                nodeIdsToDelete.add(folderNode.id)
+                val (descParents, descMangaIds) = collectSubtreeDescendants(
+                    rootParentKey = childParentKey,
+                    protocol = source.protocol,
+                    allSourceNodes = allSourceNodes
+                )
+                parentPathsToClear.addAll(descParents)
+                mangaIdsToDelete.addAll(descMangaIds.filter { it != mangaId })
+
+                nodesToUpsert.add(
+                    BookshelfNodeEntity(
+                        id = LocalSafScanner.stableId(source.id, "$parentKey::leafimg::${folderNode.pathOrUrl}"),
+                        sourceId = source.id,
+                        parentPath = parentKey,
+                        pathOrUrl = folderNode.pathOrUrl,
+                        name = folderNode.name,
+                        nodeKind = BookshelfNodeKind.MANGA_FOLDER_IMAGES,
+                        format = MangaFormat.FOLDER_IMAGES,
+                        sizeBytes = subImages.sumOf { it.sizeBytes },
+                        totalPages = subImages.size,
+                        linkedMangaId = mangaId,
+                        coverPath = cover
+                    )
+                )
+                mangaToUpsert.add(
+                    MangaItemEntity(
+                        id = mangaId,
+                        sourceId = source.id,
+                        title = folderNode.name,
+                        format = MangaFormat.FOLDER_IMAGES,
+                        remoteUriOrPath = folderNode.pathOrUrl,
+                        coverPath = cover,
+                        totalPages = subImages.size,
+                        fileSizeBytes = subImages.sumOf { it.sizeBytes },
+                        lastReadPage = old?.lastReadPage ?: 0,
+                        lastReadAt = old?.lastReadAt ?: 0L,
+                        isFavorite = old?.isFavorite ?: false,
+                        isCachedComplete = old?.isCachedComplete ?: false,
+                        cachedArchivePath = old?.cachedArchivePath
+                    )
+                )
+            } else {
+                val childCountHint = subDirs.size + subArchives.size + (if (subImages.isNotEmpty()) 1 else 0)
+                nodesToUpsert.add(folderNode.copy(childCountHint = childCountHint))
+                nodeIdsToDelete.add(
+                    LocalSafScanner.stableId(source.id, "$parentKey::leafimg::${folderNode.pathOrUrl}")
+                )
+
+                val existingChildren = allSourceNodes.filter { it.parentPath == childParentKey }
+                val existingChildrenByNorm = existingChildren
+                    .filter { it.nodeKind != BookshelfNodeKind.MANGA_MERGED_IMAGES }
+                    .associateBy { normalizeNodeKeyStatic(source.protocol, it.pathOrUrl) }
+                val childPlan = buildSurfaceNodesForDirectory(
+                    source = source,
+                    dirPathOrUrl = folderNode.pathOrUrl,
+                    dirName = folderNode.name,
+                    parentKey = childParentKey,
+                    rawEntries = clean,
+                    existingMangaById = existingMangaById,
+                    existingNodesByNormPath = existingChildrenByNorm,
+                    forceRescanFolders = forceRescanGrandchildren,
+                    existingCoverLookup = existingCoverLookup
+                )
+
+                val liveChildNormPaths = clean.mapTo(HashSet()) {
+                    normalizeNodeKeyStatic(source.protocol, it.fullPathOrUrl)
+                }
+                val hasDirectMerged = childPlan.nodes.any { it.nodeKind == BookshelfNodeKind.MANGA_MERGED_IMAGES }
+                for (oldChild in existingChildren) {
+                    val normOld = normalizeNodeKeyStatic(source.protocol, oldChild.pathOrUrl)
+                    when (oldChild.nodeKind) {
+                        BookshelfNodeKind.FOLDER, BookshelfNodeKind.MANGA_FOLDER_IMAGES -> {
+                            if (normOld !in liveChildNormPaths) {
+                                oldChild.linkedMangaId?.let { mangaIdsToDelete.add(it) }
+                                val (descParents, descMangaIds) = collectSubtreeDescendants(
+                                    rootParentKey = normOld,
+                                    protocol = source.protocol,
+                                    allSourceNodes = allSourceNodes
+                                )
+                                parentPathsToClear.addAll(descParents)
+                                mangaIdsToDelete.addAll(descMangaIds)
+                            }
+                        }
+                        BookshelfNodeKind.MANGA_ARCHIVE -> {
+                            if (normOld !in liveChildNormPaths) {
+                                oldChild.linkedMangaId?.let { mangaIdsToDelete.add(it) }
+                            }
+                        }
+                        BookshelfNodeKind.MANGA_MERGED_IMAGES -> {
+                            if (!hasDirectMerged) {
+                                oldChild.linkedMangaId?.let { mangaIdsToDelete.add(it) }
+                            }
+                        }
+                        else -> Unit
+                    }
+                }
+
+                parentPathsToClear.add(childParentKey)
+                nodesToUpsert.addAll(childPlan.nodes)
+                mangaToUpsert.addAll(childPlan.mangaItems)
+            }
+
+            return ProgressiveFolderPlan(
+                nodeIdsToDelete = nodeIdsToDelete,
+                parentPathsToClear = parentPathsToClear,
+                nodesToUpsert = nodesToUpsert,
+                mangaToUpsert = mangaToUpsert,
+                mangaIdsToDelete = mangaIdsToDelete
+            )
+        }
+
+        internal fun collectSubtreeDescendants(
+            rootParentKey: String,
+            protocol: SourceProtocol,
+            allSourceNodes: List<BookshelfNodeEntity>
+        ): Pair<List<String>, List<String>> {
+            val byParent = allSourceNodes.groupBy { it.parentPath }
+            val parentKeys = mutableListOf<String>()
+            val mangaIds = mutableListOf<String>()
+            val queue = ArrayDeque<String>()
+            val visited = HashSet<String>()
+            if (rootParentKey.isNotBlank() && visited.add(rootParentKey)) {
+                queue.addLast(rootParentKey)
+            }
+            while (queue.isNotEmpty()) {
+                val key = queue.removeFirst()
+                parentKeys.add(key)
+                val children = byParent[key].orEmpty()
+                for (child in children) {
+                    child.linkedMangaId?.let { mangaIds.add(it) }
+                    if (child.nodeKind == BookshelfNodeKind.FOLDER ||
+                        child.nodeKind == BookshelfNodeKind.MANGA_FOLDER_IMAGES
+                    ) {
+                        val nextKey = normalizeNodeKeyStatic(protocol, child.pathOrUrl)
+                        if (nextKey.isNotBlank() && visited.add(nextKey)) {
+                            queue.addLast(nextKey)
+                        }
+                    }
+                }
+            }
+            return parentKeys to mangaIds
         }
 
         private fun decodeSegmentName(raw: String): String =

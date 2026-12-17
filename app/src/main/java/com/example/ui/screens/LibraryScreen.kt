@@ -88,6 +88,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -254,10 +255,28 @@ fun LibraryScreen(
             }
         } else {
             UnifiedTopBar(title = "书架") {
+                if (state.visibleBookshelfSources.isNotEmpty()) {
+                    if (state.isRefreshingFolder) {
+                        CircularProgressIndicator(
+                            modifier = Modifier
+                                .padding(end = 6.dp)
+                                .size(20.dp),
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        IconButton(
+                            onClick = onRefreshCurrent,
+                            modifier = Modifier.testTag("bookshelf_refresh_button")
+                        ) {
+                            Icon(Icons.Default.Refresh, contentDescription = "刷新当前书架目录")
+                        }
+                    }
+                }
                 OutlinedButton(
                     onClick = onOpenAllBookmarks,
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .height(36.dp)
                         .testTag("top_all_bookmarks_button")
                 ) {
@@ -1741,7 +1760,7 @@ private fun EmptyLibraryCard(
                 textAlign = TextAlign.Center
             )
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (isInsideFolder) {
+                if (isInsideFolder || hasVisibleSources) {
                     OutlinedButton(onClick = onRefresh) {
                         Text("刷新当前目录")
                     }

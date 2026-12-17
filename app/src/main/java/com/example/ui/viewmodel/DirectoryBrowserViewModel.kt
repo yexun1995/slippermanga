@@ -701,11 +701,7 @@ class DirectoryBrowserViewModel(
         }
     }
 
-    private fun defaultRootPath(source: LibrarySourceEntity): String = when (source.protocol) {
-        SourceProtocol.SMB -> source.remotePath.trim('/')
-        SourceProtocol.FTP -> source.remotePath.ifBlank { "/" }
-        else -> source.baseUrl
-    }
+    private fun defaultRootPath(source: LibrarySourceEntity): String = repository.defaultRootPath(source)
 
     fun setLanraragiSortOrder(order: LanraragiSortOrder) {
         viewModelScope.launch {

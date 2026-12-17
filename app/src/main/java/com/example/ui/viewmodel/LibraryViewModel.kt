@@ -39,6 +39,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import java.io.File
+import java.util.Collections
 import java.util.UUID
 
 data class BookshelfFolderBreadcrumb(
@@ -151,13 +152,24 @@ class LibraryViewModel(
     private val scrollPositions = mutableMapOf<String, Pair<Int, Int>>()
 
     private var activeCoverJob: Job? = null
-    private val attemptedCoverNodeIds = HashSet<String>()
+    private val attemptedCoverNodeIds = Collections.synchronizedSet(HashSet<String>())
+    private var activeDirectoryScanJob: Job? = null
+    private val attemptedScanNodeIds = Collections.synchronizedSet(HashSet<String>())
+    private val manualRefreshTrigger = MutableStateFlow(0)
 
     private data class CoverWatchSnapshot(
         val isPickerRoot: Boolean,
         val dirKey: String,
         val sourcesById: Map<String, LibrarySourceEntity>,
         val nodes: List<BookshelfNodeEntity>
+    )
+
+    private data class ScanWatchSnapshot(
+        val isPickerRoot: Boolean,
+        val dirKey: String,
+        val refreshNonce: Int,
+        val sourcesById: Map<String, LibrarySourceEntity>,
+        val pendingFolders: List<BookshelfNodeEntity>
     )
 
     private data class FilterBundle(
@@ -435,7 +447,8 @@ class LibraryViewModel(
                 .distinctUntilChanged { a, b ->
                     a.isPickerRoot == b.isPickerRoot &&
                         a.dirKey == b.dirKey &&
-                        a.nodes.map { it.id to it.coverPath } == b.nodes.map { it.id to it.coverPath }
+                        a.nodes.map { Triple(it.id, it.nodeKind, it.coverPath) } ==
+                        b.nodes.map { Triple(it.id, it.nodeKind, it.coverPath) }
                 }
                 .collectLatest { snap ->
                     activeCoverJob?.cancel()
@@ -457,9 +470,64 @@ class LibraryViewModel(
                                     semaphore.withPermit {
                                         val src = snap.sourcesById[node.sourceId]
                                         if (src != null) {
-                                            attemptedCoverNodeIds.add(node.id)
                                             repository.acquireCoverForBookshelfNode(src, node)
+                                            attemptedCoverNodeIds.add(node.id)
                                         }
+                                    }
+                                }
+                            }.awaitAll()
+                        }
+                    }
+                }
+        }
+
+        // Progressively scan unscanned surface FOLDER nodes in the currently viewed folder
+        // using batched single-session listings (reusing SMB connections)
+        viewModelScope.launch {
+            combine(uiState, manualRefreshTrigger) { state, nonce ->
+                val sourcesMap = state.visibleBookshelfSources.associateBy { it.id }
+                val pending = if (state.isCategoryPickerRoot) {
+                    emptyList()
+                } else {
+                    state.currentNodes.filter { node ->
+                        node.nodeKind == BookshelfNodeKind.FOLDER &&
+                            node.childCountHint < 0 &&
+                            node.id !in attemptedScanNodeIds &&
+                            sourcesMap[node.sourceId] != null
+                    }
+                }
+                ScanWatchSnapshot(
+                    isPickerRoot = state.isCategoryPickerRoot,
+                    dirKey = "${state.appPreferences.bookshelfMode}|${state.selectedCategorySourceId}|${state.folderStack.lastOrNull()?.pathOrUrl}",
+                    refreshNonce = nonce,
+                    sourcesById = sourcesMap,
+                    pendingFolders = pending
+                )
+            }
+                .distinctUntilChanged { a, b ->
+                    a.isPickerRoot == b.isPickerRoot &&
+                        a.dirKey == b.dirKey &&
+                        a.refreshNonce == b.refreshNonce &&
+                        a.pendingFolders.map { it.id } == b.pendingFolders.map { it.id }
+                }
+                .collectLatest { snap ->
+                    activeDirectoryScanJob?.cancel()
+                    if (snap.isPickerRoot || snap.pendingFolders.isEmpty()) return@collectLatest
+                    activeDirectoryScanJob = launch {
+                        val groupedBySource = snap.pendingFolders.groupBy { it.sourceId }
+                        coroutineScope {
+                            groupedBySource.map { (sourceId, nodesForSource) ->
+                                async {
+                                    val src = snap.sourcesById[sourceId] ?: return@async
+                                    val chunk = nodesForSource.take(8)
+                                    val processed = repository.progressivelyScanBookshelfFolders(
+                                        source = src,
+                                        folderNodes = chunk,
+                                        forceRefresh = false
+                                    )
+                                    // Mark attempted after scan attempt completes (so cancellation keeps items scannable)
+                                    if (processed >= 0) {
+                                        attemptedScanNodeIds.addAll(chunk.map { it.id })
                                     }
                                 }
                             }.awaitAll()
@@ -734,12 +802,14 @@ class LibraryViewModel(
                 node.pathOrUrl
             }
             val existingChildCount = repository.countBookshelfChildren(node.sourceId, parentKey)
-            if (existingChildCount == 0) {
+            if (existingChildCount == 0 || node.childCountHint < 0) {
                 isRefreshingFolder.value = true
                 val res = repository.refreshSingleBookshelfFolder(
                     sourceId = node.sourceId,
                     dirPathOrUrl = node.pathOrUrl,
-                    folderName = node.name
+                    folderName = node.name,
+                    forceRescanFolders = false,
+                    clearSourceCache = false
                 )
                 isRefreshingFolder.value = false
                 res.onFailure {
@@ -780,28 +850,65 @@ class LibraryViewModel(
         val state = uiState.value
         viewModelScope.launch {
             isRefreshingFolder.value = true
+            attemptedScanNodeIds.clear()
+            state.currentNodes.forEach { attemptedCoverNodeIds.remove(it.id) }
             val stack = state.folderStack
+            val failures = mutableListOf<String>()
+
             if (stack.isNotEmpty()) {
                 val crumb = stack.last()
                 val res = repository.refreshSingleBookshelfFolder(
                     sourceId = crumb.sourceId,
                     dirPathOrUrl = crumb.pathOrUrl,
-                    folderName = crumb.name
+                    folderName = crumb.name,
+                    forceRescanFolders = true,
+                    clearSourceCache = true
                 )
                 res.onFailure {
-                    statusMessage.value = "刷新目录失败: ${it.localizedMessage}"
+                    failures.add(it.localizedMessage ?: "请检查连接")
                 }
             } else if (state.selectedCategorySourceId != null) {
                 val src = state.visibleBookshelfSources.find { it.id == state.selectedCategorySourceId }
                 if (src != null) {
-                    repository.syncBookshelfStructureForSource(src.id, maxDepth = 4)
+                    val res = repository.refreshSingleBookshelfFolder(
+                        sourceId = src.id,
+                        dirPathOrUrl = repository.defaultRootPath(src),
+                        folderName = src.name,
+                        forceRescanFolders = true,
+                        clearSourceCache = true
+                    )
+                    res.onFailure {
+                        failures.add("${src.name}: ${it.localizedMessage ?: "请检查连接"}")
+                    }
                 }
             } else {
-                for (src in state.visibleBookshelfSources) {
-                    repository.syncBookshelfStructureForSource(src.id, maxDepth = 4)
+                val targetSources = state.selectedSourceFilter?.let { filterId ->
+                    state.visibleBookshelfSources.filter { it.id == filterId }
+                } ?: state.visibleBookshelfSources
+
+                coroutineScope {
+                    targetSources.map { src ->
+                        async {
+                            src.name to repository.refreshSingleBookshelfFolder(
+                                sourceId = src.id,
+                                dirPathOrUrl = repository.defaultRootPath(src),
+                                folderName = src.name,
+                                forceRescanFolders = true,
+                                clearSourceCache = true
+                            )
+                        }
+                    }.awaitAll().forEach { (name, res) ->
+                        res.onFailure {
+                            failures.add("$name: ${it.localizedMessage ?: "请检查连接"}")
+                        }
+                    }
                 }
             }
             isRefreshingFolder.value = false
+            manualRefreshTrigger.value += 1
+            if (failures.isNotEmpty()) {
+                statusMessage.value = "刷新目录失败: ${failures.joinToString("；")}"
+            }
         }
     }
 

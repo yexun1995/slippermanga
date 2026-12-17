@@ -61,7 +61,7 @@ data class BackupDataSelection(
 @Serializable
 data class BackupManifest(
     val formatVersion: Int = 1,
-    val appVersion: String = "1.0.1",
+    val appVersion: String = "1.0.2",
     val exportedAtEpochMs: Long = 0L,
     val hasSources: Boolean = false,
     val hasProgressAndBookmarks: Boolean = false,

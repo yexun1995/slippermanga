@@ -14,6 +14,7 @@ import com.hierynomus.smbj.SMBClient
 import com.hierynomus.smbj.SmbConfig
 import com.hierynomus.smbj.auth.AuthenticationContext
 import com.hierynomus.smbj.share.DiskShare
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.bouncycastle.jce.provider.BouncyCastleProvider
@@ -25,10 +26,84 @@ import java.net.UnknownHostException
 import java.util.EnumSet
 import java.util.concurrent.TimeUnit
 
+interface SmbBatchSession {
+    fun listDirectory(remotePath: String): Result<List<RemoteDirectoryItem>>
+}
+
 class SmbMangaClient {
 
     companion object {
         private val bcProvider by lazy { BouncyCastleProvider() }
+
+        /**
+         * Resolves the effective SMB path relative to the resolved share root,
+         * matching [resolveTarget] so callers like defaultRootPathStatic stay aligned
+         * even if users enter `share/sub` in shareName or `smb://host/share/sub` in host.
+         */
+        fun resolveEffectiveRemotePath(
+            rawHost: String,
+            rawShareName: String,
+            rawPath: String
+        ): String {
+            return parseTargetParts(rawHost, rawShareName, rawPath).third
+        }
+
+        private fun parseTargetParts(
+            rawHost: String,
+            rawShareName: String,
+            rawPath: String
+        ): Triple<String, String, String> {
+            var host = rawHost.trim()
+            var share = rawShareName.trim().replace('\\', '/').trim('/')
+            var path = rawPath.trim().replace('\\', '/').trim('/')
+
+            if (host.startsWith("smb://", ignoreCase = true) || host.startsWith("cifs://", ignoreCase = true)) {
+                host = host.substringAfter("://")
+            } else if (host.startsWith("\\\\")) {
+                host = host.trimStart('\\').replace('\\', '/')
+            }
+
+            if (host.contains('/')) {
+                val hostPart = host.substringBefore('/')
+                val rest = host.substringAfter('/').trim('/')
+                host = hostPart
+                if (rest.isNotBlank()) {
+                    if (share.isBlank()) {
+                        share = rest.substringBefore('/')
+                        val sub = rest.substringAfter('/', "")
+                        if (sub.isNotBlank()) {
+                            path = when {
+                                path.isBlank() -> sub
+                                path == sub || path.startsWith("$sub/") -> path
+                                else -> "$sub/$path"
+                            }
+                        }
+                    } else if (path.isBlank()) {
+                        path = rest
+                    }
+                }
+            }
+
+            if (share.contains('/')) {
+                val firstSeg = share.substringBefore('/')
+                val remainder = share.substringAfter('/').trim('/')
+                share = firstSeg
+                if (remainder.isNotBlank()) {
+                    path = when {
+                        path.isBlank() -> remainder
+                        path == remainder || path.startsWith("$remainder/") -> path
+                        else -> "$remainder/$path"
+                    }
+                }
+            }
+
+            if (share.isBlank() && path.isNotBlank()) {
+                share = path.substringBefore('/')
+                path = path.substringAfter('/', "")
+            }
+
+            return Triple(host, share, path.replace('\\', '/').trim('/'))
+        }
     }
 
     private data class ResolvedSmbTarget(
@@ -44,32 +119,9 @@ class SmbMangaClient {
         rawShareName: String,
         rawPath: String
     ): ResolvedSmbTarget {
-        var host = rawHost.trim()
+        val (parsedHost, share, normalizedPath) = parseTargetParts(rawHost, rawShareName, rawPath)
+        var host = parsedHost
         var port = if (rawPort > 0) rawPort else 445
-        var share = rawShareName.trim().replace('\\', '/').trim('/')
-        var path = rawPath.trim().replace('\\', '/').trim('/')
-
-        // Allow users pasting full SMB URLs like smb://192.168.1.10/manga/comics or \\192.168.1.10\manga
-        if (host.startsWith("smb://", ignoreCase = true) || host.startsWith("cifs://", ignoreCase = true)) {
-            host = host.substringAfter("://")
-        } else if (host.startsWith("\\\\")) {
-            host = host.trimStart('\\').replace('\\', '/')
-        }
-
-        if (host.contains('/')) {
-            val hostPart = host.substringBefore('/')
-            val rest = host.substringAfter('/').trim('/')
-            host = hostPart
-            if (rest.isNotBlank()) {
-                if (share.isBlank()) {
-                    share = rest.substringBefore('/')
-                    val sub = rest.substringAfter('/', "")
-                    if (sub.isNotBlank() && path.isBlank()) path = sub
-                } else if (path.isBlank()) {
-                    path = rest
-                }
-            }
-        }
 
         if (host.contains(':') && !host.startsWith("[")) {
             val possiblePort = host.substringAfterLast(':').toIntOrNull()
@@ -79,20 +131,6 @@ class SmbMangaClient {
             }
         }
 
-        if (share.contains('/')) {
-            val firstSeg = share.substringBefore('/')
-            val remainder = share.substringAfter('/').trim('/')
-            share = firstSeg
-            if (remainder.isNotBlank()) {
-                path = if (path.isBlank()) remainder else "$remainder/$path"
-            }
-        }
-
-        if (share.isBlank() && path.isNotBlank()) {
-            share = path.substringBefore('/')
-            path = path.substringAfter('/', "")
-        }
-
         if (host.isBlank()) error("请填写 SMB 服务器 IP 或主机名")
         if (share.isBlank()) error("请填写 SMB 共享目录名称 (Share)，例如 manga 或 Public")
 
@@ -100,7 +138,7 @@ class SmbMangaClient {
             host = host,
             port = port,
             shareName = share,
-            smbPath = path.replace('/', '\\')
+            smbPath = normalizedPath.replace('/', '\\')
         )
     }
 
@@ -228,6 +266,94 @@ class SmbMangaClient {
         return IllegalStateException(friendly, error)
     }
 
+    private fun listFromDiskShare(disk: DiskShare, smbPath: String): List<RemoteDirectoryItem> {
+        val normalizedDir = smbPath.replace('/', '\\').trim('\\')
+        val rawList = disk.list(normalizedDir)
+        return rawList.mapNotNull { info ->
+            val name = info.fileName
+            if (name == "." || name == ".." || name.startsWith(".")) return@mapNotNull null
+            val isDir = EnumWithValue.EnumUtils.isSet(
+                info.fileAttributes,
+                FileAttributes.FILE_ATTRIBUTE_DIRECTORY
+            )
+            val childPath = if (normalizedDir.isBlank()) name else "$normalizedDir\\$name"
+            RemoteDirectoryItem(
+                name = name,
+                fullPathOrUrl = childPath.replace('\\', '/'),
+                isDirectory = isDir,
+                sizeBytes = info.endOfFile
+            )
+        }.sortedWith(
+            compareByDescending<RemoteDirectoryItem> { it.isDirectory }
+                .thenComparator { a, b -> NaturalSort.compare(a.name, b.name) }
+        )
+    }
+
+    suspend fun <T> withShareSession(
+        host: String,
+        port: Int,
+        shareName: String,
+        remotePath: String,
+        username: String,
+        password: String,
+        dialect: SmbDialectOption,
+        block: suspend (SmbBatchSession) -> T
+    ): Result<T> = withContext(Dispatchers.IO) {
+        runCatching {
+            val target = resolveTarget(host, port, shareName, remotePath)
+            val dialectAttempts = if (dialect == SmbDialectOption.AUTO_SMB3_1_1) {
+                listOf(SmbDialectOption.AUTO_SMB3_1_1, SmbDialectOption.SMB_2_1)
+            } else {
+                listOf(dialect)
+            }
+            val authContexts = createAuthContexts(username, password)
+
+            var lastError: Throwable? = null
+            for (dialectTry in dialectAttempts) {
+                for (authCtx in authContexts) {
+                    try {
+                        SMBClient(buildConfig(target.host, dialectTry)).use { smbClient ->
+                            smbClient.connect(target.host, target.port).use { conn ->
+                                conn.authenticate(authCtx).use { sess ->
+                                    val share = sess.connectShare(target.shareName) as? DiskShare
+                                        ?: error("共享「${target.shareName}」不是磁盘共享目录")
+                                    share.use { disk ->
+                                        val batchSession = object : SmbBatchSession {
+                                            override fun listDirectory(remotePath: String): Result<List<RemoteDirectoryItem>> {
+                                                return runCatching {
+                                                    val subTarget = resolveTarget(host, port, shareName, remotePath)
+                                                    listFromDiskShare(disk, subTarget.smbPath)
+                                                }
+                                            }
+                                        }
+                                        return@runCatching block(batchSession)
+                                    }
+                                }
+                            }
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: SMBApiException) {
+                        lastError = e
+                        val msg = e.message.orEmpty()
+                        if (msg.contains("STATUS_BAD_NETWORK_NAME", ignoreCase = true)) {
+                            throw IllegalStateException("找不到 SMB 共享名「${target.shareName}」，请检查共享名称是否正确", e)
+                        }
+                    } catch (e: UnknownHostException) {
+                        throw IllegalStateException("无法解析主机「${target.host}」，请改用局域网 IP 或确认与设备在同一 Wi-Fi 下", e)
+                    } catch (e: ConnectException) {
+                        throw IllegalStateException("无法连接 ${target.host}:${target.port}，请确认 SMB 服务已开启且防火墙放行端口 ${target.port}", e)
+                    } catch (e: SocketTimeoutException) {
+                        throw IllegalStateException("连接 ${target.host}:${target.port} 超时，请确认设备未处于移动数据或隔离访客网络", e)
+                    } catch (e: Throwable) {
+                        lastError = e
+                    }
+                }
+            }
+            throw translateSmbError(target, lastError)
+        }
+    }
+
     suspend fun listDirectory(
         host: String,
         port: Int,
@@ -239,25 +365,7 @@ class SmbMangaClient {
     ): Result<List<RemoteDirectoryItem>> = withContext(Dispatchers.IO) {
         runCatching {
             executeWithSmbShare(host, port, shareName, remotePath, username, password, dialect) { disk, target ->
-                val rawList = disk.list(target.smbPath)
-                rawList.mapNotNull { info ->
-                    val name = info.fileName
-                    if (name == "." || name == ".." || name.startsWith(".")) return@mapNotNull null
-                    val isDir = EnumWithValue.EnumUtils.isSet(
-                        info.fileAttributes,
-                        FileAttributes.FILE_ATTRIBUTE_DIRECTORY
-                    )
-                    val childPath = if (target.smbPath.isBlank()) name else "${target.smbPath}\\$name"
-                    RemoteDirectoryItem(
-                        name = name,
-                        fullPathOrUrl = childPath.replace('\\', '/'),
-                        isDirectory = isDir,
-                        sizeBytes = info.endOfFile
-                    )
-                }.sortedWith(
-                    compareByDescending<RemoteDirectoryItem> { it.isDirectory }
-                        .thenComparator { a, b -> NaturalSort.compare(a.name, b.name) }
-                )
+                listFromDiskShare(disk, target.smbPath)
             }
         }
     }
