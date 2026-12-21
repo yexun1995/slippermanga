@@ -1,0 +1,146 @@
+name: Release APK Build
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.event.release.tag_name }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    name: Build & Attach Signed APKs
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository at release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name }}
+
+      - name: Verify required signing secrets
+        shell: bash
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          missing=()
+          [ -z "${RELEASE_KEYSTORE_BASE64}" ] && missing+=("RELEASE_KEYSTORE_BASE64")
+          [ -z "${STORE_PASSWORD}" ] && missing+=("STORE_PASSWORD")
+          [ -z "${KEY_PASSWORD}" ] && missing+=("KEY_PASSWORD")
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::Missing required GitHub Actions secrets: ${missing[*]}"
+            echo "Please configure them under Repository Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Decode release keystore outside workspace
+        shell: bash
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          KEYSTORE_PATH="${RUNNER_TEMP}/release-upload.jks"
+          printf '%s' "${RELEASE_KEYSTORE_BASE64}" | tr -d '\r\n ' | base64 --decode > "${KEYSTORE_PATH}"
+          chmod 600 "${KEYSTORE_PATH}"
+
+          # Verify keystore integrity and confirm alias "upload" matches app/build.gradle.kts
+          if ! keytool -list -keystore "${KEYSTORE_PATH}" -storepass "${STORE_PASSWORD}" -alias upload >/dev/null 2>&1; then
+            echo "::error::Keystore verification failed. Check RELEASE_KEYSTORE_BASE64, STORE_PASSWORD, and ensure key alias is 'upload'."
+            exit 1
+          fi
+
+      - name: Verify unit tests pass (JVM)
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x ./gradlew
+          ./gradlew --no-daemon :app:testDebugUnitTest \
+            --tests "com.example.BookshelfRefreshAndSurfaceSyncTest" \
+            --tests "com.example.LanNetworkHelperTest" \
+            --tests "com.example.LanraragiAndOpdsTest" \
+            --tests "com.example.GifAndStartupStateTest" \
+            --tests "com.example.Rar5StreamingTest" \
+            --tests "com.example.ReaderStreamingAndBookmarksTest" \
+            --tests "com.example.ThemeAndBackupTest"
+
+      - name: Build signed multi-ABI release APKs
+        shell: bash
+        env:
+          KEYSTORE_PATH: ${{ runner.temp }}/release-upload.jks
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          ./gradlew --no-daemon :app:assembleRelease -PabiTarget=split
+
+      - name: Stage release APKs and checksums
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          SAFE_TAG="${RELEASE_TAG//\//-}"
+          rm -rf release-assets
+          mkdir -p release-assets
+
+          APK_DIR="app/build/outputs/apk/release"
+          found=0
+          for abi in arm64-v8a armeabi-v7a x86_64 x86 universal; do
+            src="${APK_DIR}/app-${abi}-release.apk"
+            if [ -f "${src}" ]; then
+              cp "${src}" "release-assets/SlipperManga-${SAFE_TAG}-${abi}.apk"
+              found=$((found + 1))
+            fi
+          done
+
+          if [ "${found}" -eq 0 ]; then
+            echo "::error::No signed release APKs found in ${APK_DIR}."
+            ls -la "${APK_DIR}" || true
+            exit 1
+          fi
+
+          # Safety check: ensure no keystore or secret-bearing files are staged
+          if find release-assets -type f \( -name '*.jks' -o -name '*.keystore' -o -name '*.base64' -o -name '*.env' -o -name '*.p12' \) | grep -q .; then
+            echo "::error::Refusing to publish sensitive file in release-assets!"
+            exit 1
+          fi
+
+          (cd release-assets && sha256sum *.apk > SHA256SUMS.txt)
+          ls -lh release-assets
+
+      - name: Remove temporary keystore from runner
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -f "${RUNNER_TEMP}/release-upload.jks" ]; then
+            shred -u "${RUNNER_TEMP}/release-upload.jks" 2>/dev/null || rm -f "${RUNNER_TEMP}/release-upload.jks"
+          fi
+
+      - name: Upload APKs to published GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          gh release upload "${RELEASE_TAG}" release-assets/*.apk release-assets/SHA256SUMS.txt --clobber
