@@ -12,25 +12,10 @@
 [下载最新版](https://github.com/yexun1995/slippermanga/releases/latest) ·
 [所有版本](https://github.com/yexun1995/slippermanga/releases) ·
 [核心特性](#核心特性) ·
-[常见问题](#折叠详情) ·
+[更多信息](#更多信息) ·
 [反馈问题](https://github.com/yexun1995/slippermanga/issues)
 
 </div>
-
----
-
-## 下载安装
-
-前往 **[GitHub Releases](https://github.com/yexun1995/slippermanga/releases)** 下载对应设备架构的签名安装包（每个版本均附带 `SHA256SUMS.txt` 校验文件）：
-
-| 安装包文件名 | 适用设备 | 说明 |
-| :--- | :--- | :--- |
-| `SlipperManga-*-arm64-v8a.apk` | 现代 64 位 Android 手机 / 平板 | **推荐**，体积更小、性能最佳 |
-| `SlipperManga-*-armeabi-v7a.apk` | 较旧的 32 位 ARM 设备 | 兼容老机型 |
-| `SlipperManga-*-x86_64.apk` / `x86.apk` | 模拟器或 x86 架构设备 | 按需选择 |
-| `SlipperManga-*-universal.apk` | 全部架构通用 | 不确定机型时使用 |
-
-> 应用包名：`com.filo.slippermanga` · 最低系统要求：Android 7.0（API 24）
 
 ---
 
@@ -57,7 +42,7 @@
 
 ---
 
-## 折叠详情
+## 更多信息
 
 <details>
 <summary><b>📂 目录加载与缓存策略</b></summary>
@@ -76,13 +61,10 @@
 **1. 应该下载哪个 APK？**  
 绝大多数近几年的 Android 手机与平板请选择 `arm64-v8a`；若不确定设备架构，可下载 `universal` 通用包。
 
-**2. 开着 VPN 访问不了局域网 NAS（SMB / WebDAV）怎么办？**  
-应用已内置 VPN 环境下的内网路由智能探测与自动回退，通常无需额外关闭 VPN。若使用 Tailscale 等覆盖局域网网段的虚拟组网，相关流量会正常保留走 VPN 通道。
-
-**3. 局域网 HTTPS 自签名证书无法连接？**  
+**2. 局域网 HTTPS 自签名证书无法连接？**  
 在添加或编辑 WebDAV 等远程源时，开启「信任自签名证书」选项即可。
 
-**4. 备份 ZIP 文件包含哪些内容？**  
+**3. 备份 ZIP 文件包含哪些内容？**  
 支持按需勾选导出/导入：已挂载目录、阅读进度与书签、应用偏好设置（生成的备份文件名为 `SlipperManga_Backup_yyyyMMdd_HHmmss.zip`）。
 
 </details>
@@ -134,23 +116,6 @@
 # 运行本地 JVM 单元测试
 ./gradlew :app:testDebugUnitTest
 ```
-
-</details>
-
-<details>
-<summary><b>🚀 GitHub Actions 自动打包发布</b></summary>
-
-仓库已预置 [`.github/workflows/release.yml`](./.github/workflows/release.yml)。在 GitHub 网页端创建并**发布（Publish）**一个新的 Release（新建 Tag）后，Action 会自动检出对应 Tag、执行 JVM 单元测试、编译全部架构的签名 APK 与 `SHA256SUMS.txt`，并上传回该 Release 页面。
-
-需要在仓库 **Settings → Secrets and variables → Actions** 中配置以下 3 个 Secret（签名密钥别名须为 `upload`）：
-
-| Secret 名称 | 说明 |
-| :--- | :--- |
-| `RELEASE_KEYSTORE_BASE64` | 签名 Keystore 文件经 Base64 编码后的文本 |
-| `STORE_PASSWORD` | Keystore 密码 |
-| `KEY_PASSWORD` | `upload` 密钥密码 |
-
-工作流会将 Keystore 解码至工作区之外的临时目录（权限 `600`），并在构建结束后通过 `if: always()` 安全销毁，避免任何私钥残留或泄露。
 
 </details>
 
