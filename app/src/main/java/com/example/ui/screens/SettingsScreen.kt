@@ -66,8 +66,12 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import com.example.util.AbiInfoHelper
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -1517,6 +1521,15 @@ private fun BackupCheckboxRow(
 private fun AboutSettingsPage(
     onOpenLicenses: () -> Unit
 ) {
+    val context = LocalContext.current
+    val abiLabel by produceState(
+        initialValue = AbiInfoHelper.formatBuildAbiFallback(BuildConfig.ABI_TARGET),
+        key1 = context
+    ) {
+        value = withContext(Dispatchers.IO) {
+            AbiInfoHelper.resolveInstalledAbiLabel(context, BuildConfig.ABI_TARGET)
+        }
+    }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -1524,16 +1537,15 @@ private fun AboutSettingsPage(
     ) {
         item {
             SettingsGroupCard("拖鞋漫画 · Slipper Manga") {
+                val versionLine = if (abiLabel.isNotBlank()) {
+                    "版本：v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · ABI：$abiLabel"
+                } else {
+                    "版本：v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
+                }
                 Text(
-                    "版本：v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · ABI：${BuildConfig.ABI_TARGET}",
+                    versionLine,
                     style = MaterialTheme.typography.titleSmall,
                     fontFamily = MonoFontFamily
-                )
-                Text(
-                    "包名：${BuildConfig.APPLICATION_ID}",
-                    style = MaterialTheme.typography.bodySmall,
-                    fontFamily = MonoFontFamily,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
                     "面向本地与私有局域网漫库设计的轻量高画质漫画阅读器。",
