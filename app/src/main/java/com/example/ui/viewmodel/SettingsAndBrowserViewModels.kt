@@ -9,6 +9,7 @@ import com.example.data.backup.BackupManifest
 import com.example.data.cache.CacheStats
 import android.net.Uri
 import com.example.data.model.Anime4kMode
+import com.example.data.model.AppLanguage
 import com.example.data.model.AppPreferences
 import com.example.data.model.BookshelfMode
 import com.example.data.model.DirectorySortOrder
@@ -124,6 +125,20 @@ class SettingsViewModel(
                     lanraragiSortOrder = lanraragiSortOrder ?: cur.lanraragiSortOrder,
                     showHiddenFiles = showHiddenFiles ?: cur.showHiddenFiles,
                     autoGenerateCoversDefault = autoGenCovers ?: cur.autoGenerateCoversDefault
+                )
+            }
+        }
+    }
+
+    fun updateAdvancedUiSettings(
+        conciseMode: Boolean? = null,
+        appLanguage: AppLanguage? = null
+    ) {
+        viewModelScope.launch {
+            repository.updateAppPreferences { cur ->
+                cur.copy(
+                    conciseMode = conciseMode ?: cur.conciseMode,
+                    appLanguage = appLanguage ?: cur.appLanguage
                 )
             }
         }

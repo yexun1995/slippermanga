@@ -27,8 +27,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import com.example.ui.components.WrappingFlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -140,7 +139,11 @@ import com.example.data.model.ReadingMode
 import com.example.data.model.ScaleFitMode
 import com.example.data.model.Waifu2xPreset
 import com.example.ui.components.AnimatedDrawablePainter
+import com.example.ui.theme.LocalAppStrings
+import com.example.ui.theme.LocalConciseMode
 import com.example.ui.theme.MonoFontFamily
+import com.example.ui.theme.localizedDesc
+import com.example.ui.theme.localizedLabel
 import com.example.ui.viewmodel.ReaderViewModel
 import com.example.ui.viewmodel.RenderedPageState
 import kotlinx.coroutines.delay
@@ -152,7 +155,7 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ReaderScreen(
     viewModel: ReaderViewModel,
@@ -1160,13 +1163,20 @@ fun ReaderScreen(
 
                 when (pref.enhancementType) {
                     EnhancementType.NONE -> {
-                        Text("普通缩放插值算法（非 AI 对照基线）", style = MaterialTheme.typography.titleSmall)
+                        val strings = LocalAppStrings.current
+                        val conciseMode = LocalConciseMode.current
+                        Text(strings.plainScaleDefault, style = MaterialTheme.typography.titleSmall)
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             PlainScaleAlgorithm.entries.forEach { algo ->
+                                val chipLabel = if (conciseMode) {
+                                    algo.localizedLabel(strings)
+                                } else {
+                                    "${algo.localizedLabel(strings)} · ${algo.localizedDesc(strings)}"
+                                }
                                 FilterChip(
                                     selected = pref.plainScaleAlgorithm == algo,
                                     onClick = { viewModel.updatePreference { it.copy(plainScaleAlgorithm = algo) } },
-                                    label = { Text("${algo.label} · ${algo.description}") },
+                                    label = { Text(chipLabel) },
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .testTag("plain_algo_${algo.name}")
@@ -1176,13 +1186,20 @@ fun ReaderScreen(
                     }
 
                     EnhancementType.ANIME4K -> {
-                        Text("Anime4K GLSL 着色管线（实时线条重构与抗锯齿）", style = MaterialTheme.typography.titleSmall)
+                        val strings = LocalAppStrings.current
+                        val conciseMode = LocalConciseMode.current
+                        Text(strings.sectionAnime4k, style = MaterialTheme.typography.titleSmall)
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Anime4kMode.entries.forEach { mode ->
+                                val chipLabel = if (conciseMode) {
+                                    mode.localizedLabel(strings)
+                                } else {
+                                    "${mode.localizedLabel(strings)} · ${mode.localizedDesc(strings)}"
+                                }
                                 FilterChip(
                                     selected = pref.anime4kMode == mode,
                                     onClick = { viewModel.updatePreference { it.copy(anime4kMode = mode) } },
-                                    label = { Text("${mode.label} · ${mode.description}") },
+                                    label = { Text(chipLabel) },
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .testTag("a4k_mode_${mode.name}")
@@ -1195,8 +1212,10 @@ fun ReaderScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("细化线条", style = MaterialTheme.typography.bodyLarge)
-                                Text("收窄扫描散开的粗线条轮廓，提升文字/网点清晰度", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(strings.anime4kThinLines, style = MaterialTheme.typography.bodyLarge)
+                                if (!conciseMode) {
+                                    Text(strings.anime4kThinLinesDesc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                             }
                             Switch(
                                 checked = pref.anime4kThinLines,
@@ -1210,8 +1229,10 @@ fun ReaderScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("线条加黑", style = MaterialTheme.typography.bodyLarge)
-                                Text("增强墨线暗部对比度，不使白纸底色变灰", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(strings.anime4kDarkenLines, style = MaterialTheme.typography.bodyLarge)
+                                if (!conciseMode) {
+                                    Text(strings.anime4kDarkenLinesDesc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                             }
                             Switch(
                                 checked = pref.anime4kDarkenLines,
@@ -1274,9 +1295,9 @@ fun ReaderScreen(
                         }
 
                         Text("全部 10 组预设权重快速选择", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        WrappingFlowRow(
+                            horizontalSpacing = 6.dp,
+                            verticalSpacing = 4.dp
                         ) {
                             Waifu2xPreset.entries.forEach { preset ->
                                 FilterChip(

@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.model.Anime4kMode
+import com.example.data.model.AppLanguage
 import com.example.data.model.AppPreferences
 import com.example.data.model.BookshelfMode
 import com.example.data.model.DirectorySortOrder
@@ -46,6 +47,8 @@ class SettingsRepository(private val context: Context) {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val THEME_PRESET = stringPreferencesKey("theme_preset")
         val OLED_PURE_BLACK = booleanPreferencesKey("oled_pure_black")
+        val CONCISE_MODE = booleanPreferencesKey("concise_mode")
+        val APP_LANGUAGE = stringPreferencesKey("app_language")
         val BACKUP_EXPORT_DIR_URI = stringPreferencesKey("backup_export_dir_uri")
         val BOOKSHELF_MODE = stringPreferencesKey("bookshelf_mode")
         val LIBRARY_GRID_COLS = intPreferencesKey("library_grid_cols")
@@ -106,6 +109,8 @@ class SettingsRepository(private val context: Context) {
             mutable[Keys.THEME_MODE] = updated.themeMode.name
             mutable[Keys.THEME_PRESET] = updated.themePreset.name
             mutable[Keys.OLED_PURE_BLACK] = updated.oledPureBlack
+            mutable[Keys.CONCISE_MODE] = updated.conciseMode
+            mutable[Keys.APP_LANGUAGE] = updated.appLanguage.name
             if (!updated.backupExportDirUri.isNullOrBlank()) {
                 mutable[Keys.BACKUP_EXPORT_DIR_URI] = updated.backupExportDirUri
             } else {
@@ -192,6 +197,8 @@ class SettingsRepository(private val context: Context) {
             themeMode = enumOrDefault(prefs[Keys.THEME_MODE], ThemeMode.DARK),
             themePreset = ThemePreset.parseLegacy(prefs[Keys.THEME_PRESET]),
             oledPureBlack = prefs[Keys.OLED_PURE_BLACK] ?: false,
+            conciseMode = prefs[Keys.CONCISE_MODE] ?: false,
+            appLanguage = enumOrDefault(prefs[Keys.APP_LANGUAGE], AppLanguage.ZH),
             backupExportDirUri = prefs[Keys.BACKUP_EXPORT_DIR_URI],
             bookshelfMode = enumOrDefault(prefs[Keys.BOOKSHELF_MODE], BookshelfMode.CLASSIC),
             libraryGridColumns = prefs[Keys.LIBRARY_GRID_COLS] ?: 0,

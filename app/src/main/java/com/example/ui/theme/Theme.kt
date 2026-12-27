@@ -8,6 +8,7 @@ import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.unit.dp
 import com.example.data.model.AppPreferences
 import com.example.data.model.ThemeMode
@@ -125,11 +126,18 @@ fun SlipperMangaTheme(
         systemInDarkTheme = systemInDarkTheme
     )
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = AppTypography,
-        shapes = SlipperShapes,
-        content = content
-    )
+    val appStrings = appStringsFor(appPreferences.appLanguage)
+
+    CompositionLocalProvider(
+        LocalAppStrings provides appStrings,
+        LocalConciseMode provides appPreferences.conciseMode
+    ) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = AppTypography,
+            shapes = SlipperShapes,
+            content = content
+        )
+    }
 }
 

@@ -352,7 +352,7 @@ class ReaderViewModel(
 
             val shortMode = when (pref.enhancementType) {
                 EnhancementType.NONE -> "普通·${pref.plainScaleAlgorithm.shortLabel}"
-                EnhancementType.ANIME4K -> "A4K(${pref.anime4kMode.stage1}+${pref.anime4kMode.stage2}${if (pref.anime4kMode.isHighQuality) "+HQ" else ""})"
+                EnhancementType.ANIME4K -> "A4K·${pref.anime4kMode.shortBadge}"
                 EnhancementType.WAIFU2X -> "W2X"
             }
 

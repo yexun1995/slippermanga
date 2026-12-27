@@ -114,6 +114,7 @@ import com.example.data.local.db.BookshelfNodeKind
 import com.example.data.local.db.LibrarySourceEntity
 import com.example.data.local.db.MangaItemEntity
 import com.example.data.local.db.MangaPreferenceEntity
+import com.example.data.model.AppLanguage
 import com.example.data.model.BookshelfMode
 import com.example.data.model.EnhancementType
 import com.example.data.model.LanraragiFilterMode
@@ -122,6 +123,8 @@ import com.example.data.model.NetworkLoadMode
 import com.example.data.model.OpdsFilterMode
 import com.example.data.model.OpdsSortOrder
 import com.example.data.model.SourceProtocol
+import com.example.ui.theme.LocalAppStrings
+import com.example.ui.theme.LocalConciseMode
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.viewmodel.BookmarkItemUi
 import com.example.ui.viewmodel.LibraryUiState
@@ -225,16 +228,17 @@ fun LibraryScreen(
     val isInsideDirectoryOrCategory = state.folderStack.isNotEmpty() ||
         (state.appPreferences.bookshelfMode == BookshelfMode.CATEGORY && state.selectedCategorySourceId != null)
 
+    val strings = LocalAppStrings.current
     Column(modifier = modifier.fillMaxSize()) {
         if (isInsideDirectoryOrCategory) {
             val selectedCategorySrc = state.selectedCategorySourceId?.let { sourceById[it] }
             val currentCrumb = state.folderStack.lastOrNull()
-            val titleText = currentCrumb?.name ?: selectedCategorySrc?.name ?: "目录"
+            val titleText = currentCrumb?.name ?: selectedCategorySrc?.name ?: strings.navDirectoryBrowser
 
             UnifiedTopBar(
                 title = titleText,
                 onBack = onNavigateBack,
-                backContentDescription = "返回上一级",
+                backContentDescription = strings.back,
                 backTestTag = "bookshelf_back_button"
             ) {
                 if (state.isRefreshingFolder) {
@@ -249,12 +253,12 @@ fun LibraryScreen(
                         onClick = onRefreshCurrent,
                         modifier = Modifier.testTag("bookshelf_refresh_button")
                     ) {
-                        Icon(Icons.Default.Refresh, contentDescription = "刷新当前书架目录")
+                        Icon(Icons.Default.Refresh, contentDescription = strings.refresh)
                     }
                 }
             }
         } else {
-            UnifiedTopBar(title = "书架") {
+            UnifiedTopBar(title = strings.navLibrary) {
                 if (state.visibleBookshelfSources.isNotEmpty()) {
                     if (state.isRefreshingFolder) {
                         CircularProgressIndicator(
@@ -268,7 +272,7 @@ fun LibraryScreen(
                             onClick = onRefreshCurrent,
                             modifier = Modifier.testTag("bookshelf_refresh_button")
                         ) {
-                            Icon(Icons.Default.Refresh, contentDescription = "刷新当前书架目录")
+                            Icon(Icons.Default.Refresh, contentDescription = strings.refresh)
                         }
                     }
                 }
@@ -282,7 +286,7 @@ fun LibraryScreen(
                 ) {
                     Icon(Icons.Default.Bookmarks, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("书签 (${state.allBookmarks.size})", style = MaterialTheme.typography.labelMedium)
+                    Text("${strings.libBookmarks} (${state.allBookmarks.size})", style = MaterialTheme.typography.labelMedium)
                 }
             }
         }
@@ -340,11 +344,13 @@ fun LibraryScreen(
                         placeholder = {
                             val placeholderText = when {
                                 state.isCurrentCategoryLanraragi && state.lanraragiFilterMode == LanraragiFilterMode.AUTHOR ->
-                                    LanraragiFilterMode.AUTHOR.placeholder
+                                    if (strings.language == AppLanguage.EN) "Filter by author..." else LanraragiFilterMode.AUTHOR.placeholder
                                 state.isCurrentOpdsContext && state.opdsFilterMode == OpdsFilterMode.AUTHOR ->
-                                    OpdsFilterMode.AUTHOR.placeholder
-                                isInsideDirectoryOrCategory -> "搜索当前目录或子目录中的作品..."
-                                else -> "搜索已入库漫画标题、作者或标签..."
+                                    if (strings.language == AppLanguage.EN) "Filter by author..." else OpdsFilterMode.AUTHOR.placeholder
+                                isInsideDirectoryOrCategory ->
+                                    if (strings.language == AppLanguage.EN) "Search titles in this folder..." else "搜索当前目录或子目录中的作品..."
+                                else ->
+                                    if (strings.language == AppLanguage.EN) "Search title, author, or tag..." else "搜索已入库漫画标题、作者或标签..."
                             }
                             Text(placeholderText, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         },
@@ -811,7 +817,7 @@ fun LibraryScreen(
                                         modifier = Modifier.size(16.dp)
                                     )
                                 },
-                                label = { Text("收藏") },
+                                label = { Text(if (strings.language == AppLanguage.EN) "Favorites" else "收藏") },
                                 modifier = Modifier.testTag("filter_favorites_chip")
                             )
                         }
@@ -826,7 +832,7 @@ fun LibraryScreen(
                                         modifier = Modifier.size(16.dp)
                                     )
                                 },
-                                label = { Text("全部书签 (${state.allBookmarks.size})") },
+                                label = { Text(if (strings.language == AppLanguage.EN) "${strings.libBookmarks} (${state.allBookmarks.size})" else "全部书签 (${state.allBookmarks.size})") },
                                 modifier = Modifier.testTag("bookshelf_all_bookmarks_button")
                             )
                         }
@@ -1722,6 +1728,9 @@ private fun EmptyLibraryCard(
     onGoToSources: () -> Unit,
     onRefresh: () -> Unit
 ) {
+    val strings = LocalAppStrings.current
+    val conciseMode = LocalConciseMode.current
+    val isEn = strings.language == com.example.data.model.AppLanguage.EN
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp),
@@ -1742,31 +1751,33 @@ private fun EmptyLibraryCard(
             )
             Text(
                 text = when {
-                    isInsideFolder -> "此目录暂无可显示的作品或子文件夹"
-                    hasVisibleSources -> "当前筛选下没有匹配的漫画或目录"
-                    else -> "书架暂无已加入的目录"
+                    isInsideFolder -> if (isEn) "No items in this folder" else "此目录暂无可显示的作品或子文件夹"
+                    hasVisibleSources -> if (isEn) "No matching items" else "当前筛选下没有匹配的漫画或目录"
+                    else -> strings.libEmptyTitle
                 },
                 style = MaterialTheme.typography.titleMedium,
                 textAlign = TextAlign.Center
             )
-            Text(
-                text = when {
-                    isInsideFolder -> "您可以尝试点击刷新重新获取远程或本地文件夹结构"
-                    hasVisibleSources -> "可清除搜索条件或切换到其它目录查看"
-                    else -> "本地目录会自动加入书架；网络目录请在「目录浏览」添加或编辑并开启「添加到书库」"
-                },
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
-            )
+            if (!conciseMode) {
+                Text(
+                    text = when {
+                        isInsideFolder -> if (isEn) "Tap Refresh to reload the folder structure." else "您可以尝试点击刷新重新获取远程或本地文件夹结构"
+                        hasVisibleSources -> if (isEn) "Try clearing your search or switching folders." else "可清除搜索条件或切换到其它目录查看"
+                        else -> if (isEn) "Local folders appear automatically. Enable \"Add to Library\" for network sources in Browse." else "本地目录会自动加入书架；网络目录请在「目录浏览」添加或编辑并开启「添加到书库」"
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (isInsideFolder || hasVisibleSources) {
                     OutlinedButton(onClick = onRefresh) {
-                        Text("刷新当前目录")
+                        Text(strings.refresh)
                     }
                 }
                 Button(onClick = onGoToSources) {
-                    Text("前往目录浏览")
+                    Text(strings.libGoSources)
                 }
             }
         }

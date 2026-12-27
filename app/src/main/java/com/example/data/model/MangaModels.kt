@@ -150,16 +150,17 @@ enum class Waifu2xPreset(
 enum class Anime4kMode(
     val label: String,
     val description: String,
+    val shortBadge: String,
     val isHighQuality: Boolean,
     val stage1: Char,
     val stage2: Char
 ) {
-    AA_FAST("A+A (超分辨率+超分辨率)", "原生超分恢复 + 2× 放大 + 二次线条超分", false, 'A', 'A'),
-    BB_FAST("B+B (软线条超分+超分辨率)", "柔化抗锯齿恢复 + 2× 放大 + 软线条精修", false, 'B', 'B'),
-    CA_FAST("C+A (降噪+超分辨率)", "去块去噪 + 2× 放大 + 线条超分重建", false, 'C', 'A'),
-    AA_HQ("A+A (超分辨率+超分辨率+高质量)", "高精度多通残差恢复 + 2× 放大 + 强边缘重构", true, 'A', 'A'),
-    BB_HQ("B+B (软线条超分+超分辨率+高质量)", "高精度柔线去振铃恢复 + 2× 放大 + 柔线精修", true, 'B', 'B'),
-    CA_HQ("C+A (降噪+超分辨率+高质量)", "高精度双边降噪 + 2× 放大 + 强边缘重构", true, 'C', 'A');
+    AA_FAST("线条锐化", "快速增强边缘与线条清晰度", "锐化", false, 'A', 'A'),
+    BB_FAST("柔和抗锯齿", "平滑锯齿边缘，观感更柔和", "柔化", false, 'B', 'B'),
+    CA_FAST("降噪锐化", "先去噪再增强线条", "降噪", false, 'C', 'A'),
+    AA_HQ("线条锐化（高质量）", "更强边缘重建，耗时略增", "锐化 HQ", true, 'A', 'A'),
+    BB_HQ("柔和抗锯齿（高质量）", "精细平滑边缘并减少伪影", "柔化 HQ", true, 'B', 'B'),
+    CA_HQ("降噪锐化（高质量）", "强效降噪并重建清晰边缘", "降噪 HQ", true, 'C', 'A');
 
     companion object {
         fun parseLegacy(raw: String?): Anime4kMode {
@@ -172,6 +173,12 @@ enum class Anime4kMode(
             }
         }
     }
+}
+
+@Serializable
+enum class AppLanguage(val label: String, val nativeLabel: String) {
+    ZH("中文", "中文"),
+    EN("English", "English")
 }
 
 @Serializable
@@ -395,6 +402,8 @@ data class AppPreferences(
     val themeMode: ThemeMode = ThemeMode.DARK,
     val themePreset: ThemePreset = ThemePreset.INDIGO_NIGHT,
     val oledPureBlack: Boolean = false,
+    val conciseMode: Boolean = false,
+    val appLanguage: AppLanguage = AppLanguage.ZH,
     val backupExportDirUri: String? = null,
     val bookshelfMode: BookshelfMode = BookshelfMode.CLASSIC,
     val libraryGridColumns: Int = 0, // 0 = adaptive, 2..4 = fixed

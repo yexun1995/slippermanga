@@ -54,6 +54,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.db.LibrarySourceEntity
 import com.example.data.local.db.MangaItemEntity
+import com.example.data.model.AppLanguage
+import com.example.ui.theme.LocalAppStrings
+import com.example.ui.theme.LocalConciseMode
 import com.example.ui.theme.MonoFontFamily
 import kotlinx.coroutines.flow.distinctUntilChanged
 import java.io.File
@@ -91,8 +94,11 @@ fun RecentHistoryScreen(
         }
     }
 
+    val strings = LocalAppStrings.current
+    val conciseMode = LocalConciseMode.current
+
     Column(modifier = modifier.fillMaxSize()) {
-        UnifiedTopBar(title = "最近阅读") {
+        UnifiedTopBar(title = strings.navRecent) {
             if (historyItems.isNotEmpty()) {
                 OutlinedButton(
                     onClick = { showClearAllConfirm = true },
@@ -103,7 +109,7 @@ fun RecentHistoryScreen(
                 ) {
                     Icon(Icons.Default.CleaningServices, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("清空历史", style = MaterialTheme.typography.labelMedium)
+                    Text(strings.recentClearBtn, style = MaterialTheme.typography.labelMedium)
                 }
             }
         }
@@ -133,18 +139,20 @@ fun RecentHistoryScreen(
                             tint = MaterialTheme.colorScheme.secondary,
                             modifier = Modifier.size(40.dp)
                         )
-                        Text("暂无最近阅读记录", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            text = "打开任意本地或局域网漫画开始阅读后，阅读进度与历史记录将自动汇总显示在这里。",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center
-                        )
+                        Text(strings.recentEmptyTitle, style = MaterialTheme.typography.titleMedium)
+                        if (!conciseMode) {
+                            Text(
+                                text = strings.recentEmptyDesc,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                        }
                         Button(
                             onClick = onGoToLibrary,
                             modifier = Modifier.testTag("recent_history_go_library_button")
                         ) {
-                            Text("前往书架")
+                            Text(strings.recentGoLibrary)
                         }
                     }
                 }
@@ -154,20 +162,26 @@ fun RecentHistoryScreen(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(if (conciseMode) 8.dp else 10.dp)
             ) {
-                item {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = "共 ${historyItems.size} 部最近阅读漫画 · 点击直接续读，长按可定位目录或从头开始",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                        )
+                if (!conciseMode) {
+                    item {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = if (strings.language == AppLanguage.EN) {
+                                    "${historyItems.size} recent titles · Tap to resume, long-press for options"
+                                } else {
+                                    "共 ${historyItems.size} 部最近阅读漫画 · 点击直接续读，长按可定位目录或从头开始"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                            )
+                        }
                     }
                 }
 
@@ -175,7 +189,7 @@ fun RecentHistoryScreen(
                     val source = sourcesById[manga.sourceId]
                     RecentHistoryItemCard(
                         manga = manga,
-                        sourceName = source?.name ?: "未挂载目录",
+                        sourceName = source?.name ?: strings.recentUnmountedSource,
                         protocolBadge = source?.protocol?.shortBadge ?: manga.format.label,
                         onClick = { onContinueManga(manga) },
                         onLongClick = { inspectManga = manga }

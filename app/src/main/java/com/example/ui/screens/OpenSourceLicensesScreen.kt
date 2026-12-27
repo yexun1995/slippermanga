@@ -57,7 +57,10 @@ import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.data.model.LicenseKind
 import com.example.data.model.OpenSourceLibraryEntry
+import com.example.data.model.AppLanguage
 import com.example.data.model.OpenSourceLicenseRegistry
+import com.example.ui.theme.LocalAppStrings
+import com.example.ui.theme.LocalConciseMode
 import com.example.ui.theme.MonoFontFamily
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -81,10 +84,13 @@ fun ThirdPartyLicensesPage() {
         }
     }
 
+    val strings = LocalAppStrings.current
+    val conciseMode = LocalConciseMode.current
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(if (conciseMode) 10.dp else 12.dp)
     ) {
         item {
             Card(
@@ -94,7 +100,7 @@ fun ThirdPartyLicensesPage() {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp),
+                        .padding(if (conciseMode) 14.dp else 16.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Row(
@@ -103,20 +109,26 @@ fun ThirdPartyLicensesPage() {
                     ) {
                         Icon(
                             imageVector = Icons.Default.VerifiedUser,
-                            contentDescription = "开源合规声明",
+                            contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary
                         )
                         Text(
-                            text = "本软件基于 Apache License 2.0 开源",
+                            text = strings.licensesHeaderTitle,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold
                         )
                     }
-                    Text(
-                        text = "软件包名：${BuildConfig.APPLICATION_ID} · 共收录 ${OpenSourceLicenseRegistry.entries.size} 项第三方开源库、模型权重、着色器与字体声明。点击任一项可查看版权归属与完整协议文本。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    if (!conciseMode) {
+                        Text(
+                            text = if (strings.language == AppLanguage.EN) {
+                                "${OpenSourceLicenseRegistry.entries.size} third-party libraries, models, shaders, and fonts. Tap any item for details."
+                            } else {
+                                "软件包名：${BuildConfig.APPLICATION_ID} · 共收录 ${OpenSourceLicenseRegistry.entries.size} 项第三方开源库、模型权重、着色器与字体声明。点击任一项可查看版权归属与完整协议文本。"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
         }
@@ -128,12 +140,12 @@ fun ThirdPartyLicensesPage() {
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("licenses_search_input"),
-                placeholder = { Text("搜索库名、Maven 坐标、版权方或协议...") },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = "搜索开源许可") },
+                placeholder = { Text(strings.licensesSearchPlaceholder) },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = strings.search) },
                 trailingIcon = {
                     if (searchQuery.isNotEmpty()) {
                         IconButton(onClick = { searchQuery = "" }) {
-                            Icon(Icons.Default.Clear, contentDescription = "清空搜索")
+                            Icon(Icons.Default.Clear, contentDescription = strings.clear)
                         }
                     }
                 },
@@ -150,7 +162,7 @@ fun ThirdPartyLicensesPage() {
                     FilterChip(
                         selected = selectedFilter == null,
                         onClick = { selectedFilter = null },
-                        label = { Text("全部 (${OpenSourceLicenseRegistry.entries.size})") }
+                        label = { Text("${strings.all} (${OpenSourceLicenseRegistry.entries.size})") }
                     )
                 }
                 items(LicenseKind.entries) { kind ->

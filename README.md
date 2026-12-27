@@ -15,6 +15,8 @@
 [更多信息](#更多信息) ·
 [反馈问题](https://github.com/yexun1995/slippermanga/issues)
 
+**中文** · [English](./README_EN.md)
+
 </div>
 
 ---

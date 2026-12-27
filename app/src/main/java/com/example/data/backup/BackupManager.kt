@@ -11,6 +11,7 @@ import com.example.data.local.db.MangaItemEntity
 import com.example.data.local.db.MangaPreferenceEntity
 import com.example.data.local.prefs.SettingsRepository
 import com.example.data.model.Anime4kMode
+import com.example.data.model.AppLanguage
 import com.example.data.model.AppPreferences
 import com.example.data.model.BookshelfMode
 import com.example.data.model.DirectorySortOrder
@@ -61,7 +62,7 @@ data class BackupDataSelection(
 @Serializable
 data class BackupManifest(
     val formatVersion: Int = 1,
-    val appVersion: String = "1.0.2",
+    val appVersion: String = "1.0.3",
     val exportedAtEpochMs: Long = 0L,
     val hasSources: Boolean = false,
     val hasProgressAndBookmarks: Boolean = false,
@@ -142,6 +143,8 @@ data class ProgressAndBookmarksBundleDto(
 
 @Serializable
 data class AppPreferencesBackupDto(
+    val conciseMode: Boolean = false,
+    val appLanguage: AppLanguage = AppLanguage.ZH,
     val bookshelfMode: BookshelfMode = BookshelfMode.CLASSIC,
     val libraryGridColumns: Int = 0,
     val showLibraryHeroBanner: Boolean = true,
@@ -583,6 +586,8 @@ private fun MangaPreferenceBackupDto.toEntity() = MangaPreferenceEntity(
 )
 
 private fun AppPreferences.toBackupDto() = AppPreferencesBackupDto(
+    conciseMode = conciseMode,
+    appLanguage = appLanguage,
     bookshelfMode = bookshelfMode,
     libraryGridColumns = libraryGridColumns,
     showLibraryHeroBanner = showLibraryHeroBanner,
@@ -627,6 +632,8 @@ private fun AppPreferences.toBackupDto() = AppPreferencesBackupDto(
 )
 
 private fun AppPreferencesBackupDto.applyTo(current: AppPreferences): AppPreferences = current.copy(
+    conciseMode = conciseMode,
+    appLanguage = appLanguage,
     bookshelfMode = bookshelfMode,
     libraryGridColumns = libraryGridColumns,
     showLibraryHeroBanner = showLibraryHeroBanner,

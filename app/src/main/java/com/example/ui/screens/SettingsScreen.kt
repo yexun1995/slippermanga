@@ -13,8 +13,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import com.example.ui.components.WrappingFlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -29,8 +28,10 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import android.widget.Toast
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.CleaningServices
@@ -88,6 +89,7 @@ import com.example.data.backup.BackupDataSelection
 import com.example.data.cache.CacheManager
 import com.example.data.cache.CacheStats
 import com.example.data.model.Anime4kMode
+import com.example.data.model.AppLanguage
 import com.example.data.model.AppPreferences
 import com.example.data.model.BookshelfMode
 import com.example.data.model.DirectorySortOrder
@@ -109,7 +111,12 @@ import com.example.data.model.ScaleFitMode
 import com.example.data.model.ThemeMode
 import com.example.data.model.ThemePreset
 import com.example.data.model.Waifu2xPreset
+import com.example.ui.theme.AppStrings
+import com.example.ui.theme.LocalAppStrings
+import com.example.ui.theme.LocalConciseMode
 import com.example.ui.theme.MonoFontFamily
+import com.example.ui.theme.localizedDesc
+import com.example.ui.theme.localizedLabel
 import com.example.ui.theme.tokensForPreset
 import com.example.ui.viewmodel.PendingBackupImport
 import com.example.ui.viewmodel.SettingsViewModel
@@ -118,16 +125,28 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
-private enum class SettingsPage(val title: String) {
-    ROOT("设置"),
-    APPEARANCE_DIRECTORY("外观与目录浏览"),
-    READER_GENERAL("阅读器常规设置"),
-    ENHANCEMENT_COLOR("画质增强与色彩渲染"),
-    GESTURES_CONTROLS("触控热区与快捷手势"),
-    NETWORK_CACHE("网络加载与缓存管理"),
-    ADVANCED("高级"),
-    ABOUT("关于拖鞋漫画"),
-    OPEN_SOURCE_LICENSES("第三方开源许可")
+private enum class SettingsPage {
+    ROOT,
+    APPEARANCE_DIRECTORY,
+    READER_GENERAL,
+    ENHANCEMENT_COLOR,
+    GESTURES_CONTROLS,
+    NETWORK_CACHE,
+    ADVANCED,
+    ABOUT,
+    OPEN_SOURCE_LICENSES;
+
+    fun localizedTitle(s: AppStrings): String = when (this) {
+        ROOT -> s.settingsTitle
+        APPEARANCE_DIRECTORY -> s.settingsCatAppearance
+        READER_GENERAL -> s.settingsCatReader
+        ENHANCEMENT_COLOR -> s.settingsCatEnhancement
+        GESTURES_CONTROLS -> s.settingsCatGestures
+        NETWORK_CACHE -> s.settingsCatNetworkCache
+        ADVANCED -> s.settingsCatAdvanced
+        ABOUT -> s.settingsCatAbout
+        OPEN_SOURCE_LICENSES -> s.settingsCatLicenses
+    }
 }
 
 @Composable
@@ -154,11 +173,13 @@ fun SettingsScreen(
         navigateUp()
     }
 
+    val strings = LocalAppStrings.current
+
     Column(modifier = modifier.fillMaxSize()) {
         UnifiedTopBar(
-            title = currentPage.title,
+            title = currentPage.localizedTitle(strings),
             onBack = if (currentPage != SettingsPage.ROOT) ::navigateUp else null,
-            backContentDescription = "返回上一页",
+            backContentDescription = strings.back,
             backTestTag = "settings_back_button"
         )
 
@@ -168,8 +189,6 @@ fun SettingsScreen(
         ) { page ->
             when (page) {
                 SettingsPage.ROOT -> SettingsRootMenu(
-                    preferences = preferences,
-                    cacheStats = cacheStats,
                     onSelectPage = { currentPage = it }
                 )
                 SettingsPage.APPEARANCE_DIRECTORY -> AppearanceAndDirectorySettingsPage(
@@ -212,19 +231,18 @@ fun SettingsScreen(
 
 @Composable
 private fun SettingsRootMenu(
-    preferences: AppPreferences,
-    cacheStats: CacheStats,
     onSelectPage: (SettingsPage) -> Unit
 ) {
+    val strings = LocalAppStrings.current
+    val conciseMode = LocalConciseMode.current
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(if (conciseMode) 8.dp else 10.dp)
     ) {
         item {
             SettingsMenuCategoryItem(
-                title = "外观与目录浏览",
-                subtitle = "${preferences.themeMode.label} · 书架：${preferences.bookshelfMode.label} · 保持上次目录：${if (preferences.rememberLastDirectory) "开" else "关"}",
+                title = strings.settingsCatAppearance,
                 icon = Icons.Default.Palette,
                 onClick = { onSelectPage(SettingsPage.APPEARANCE_DIRECTORY) },
                 modifier = Modifier.testTag("settings_cat_appearance")
@@ -232,8 +250,7 @@ private fun SettingsRootMenu(
         }
         item {
             SettingsMenuCategoryItem(
-                title = "阅读器常规设置",
-                subtitle = "${preferences.defaultReadingMode.label} · ${preferences.defaultPageLayout.label} · ${preferences.readerBackground.label}",
+                title = strings.settingsCatReader,
                 icon = Icons.AutoMirrored.Filled.MenuBook,
                 onClick = { onSelectPage(SettingsPage.READER_GENERAL) },
                 modifier = Modifier.testTag("settings_cat_reader")
@@ -241,8 +258,7 @@ private fun SettingsRootMenu(
         }
         item {
             SettingsMenuCategoryItem(
-                title = "画质增强与色彩渲染",
-                subtitle = "${preferences.defaultEnhancementType.label} · Waifu2x L${preferences.defaultWaifu2xNoise} · ${preferences.anime4kLabelShort()}",
+                title = strings.settingsCatEnhancement,
                 icon = Icons.Default.AutoAwesome,
                 onClick = { onSelectPage(SettingsPage.ENHANCEMENT_COLOR) },
                 modifier = Modifier.testTag("settings_cat_enhancement")
@@ -250,18 +266,15 @@ private fun SettingsRootMenu(
         }
         item {
             SettingsMenuCategoryItem(
-                title = "触控热区与快捷手势",
-                subtitle = "方案：${preferences.gestureSettings.presetName} · 音量键翻页：${if (preferences.gestureSettings.volumeKeysEnabled) "开" else "关"}",
+                title = strings.settingsCatGestures,
                 icon = Icons.Default.TouchApp,
                 onClick = { onSelectPage(SettingsPage.GESTURES_CONTROLS) },
                 modifier = Modifier.testTag("settings_cat_gestures")
             )
         }
         item {
-            val limitLabel = if (preferences.maxCacheSizeMb <= 0) "不限" else "${preferences.maxCacheSizeMb} MB"
             SettingsMenuCategoryItem(
-                title = "网络加载与缓存管理",
-                subtitle = "${preferences.defaultNetworkLoadMode.label} · 占用 ${CacheManager.formatBytes(cacheStats.totalBytes)} / $limitLabel",
+                title = strings.settingsCatNetworkCache,
                 icon = Icons.Default.CloudQueue,
                 onClick = { onSelectPage(SettingsPage.NETWORK_CACHE) },
                 modifier = Modifier.testTag("settings_cat_network_cache")
@@ -269,8 +282,7 @@ private fun SettingsRootMenu(
         }
         item {
             SettingsMenuCategoryItem(
-                title = "高级",
-                subtitle = "数据导出与导入 (.zip)、目录进度与主题偏好备份",
+                title = strings.settingsCatAdvanced,
                 icon = Icons.Default.Tune,
                 onClick = { onSelectPage(SettingsPage.ADVANCED) },
                 modifier = Modifier.testTag("settings_cat_advanced")
@@ -278,8 +290,7 @@ private fun SettingsRootMenu(
         }
         item {
             SettingsMenuCategoryItem(
-                title = "关于拖鞋漫画",
-                subtitle = "版本 ${BuildConfig.VERSION_NAME} · 本地目录、局域网协议与离线着色说明",
+                title = strings.settingsCatAbout,
                 icon = Icons.Default.Info,
                 onClick = { onSelectPage(SettingsPage.ABOUT) },
                 modifier = Modifier.testTag("settings_cat_about")
@@ -288,17 +299,16 @@ private fun SettingsRootMenu(
     }
 }
 
-private fun AppPreferences.anime4kLabelShort(): String =
-    defaultAnime4kMode.label.substringBefore(" ·")
-
 @Composable
 private fun SettingsMenuCategoryItem(
     title: String,
-    subtitle: String,
     icon: ImageVector,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    subtitle: String? = null
 ) {
+    val conciseMode = LocalConciseMode.current
+    val effectiveSubtitle = if (conciseMode) null else subtitle?.takeIf { it.isNotBlank() }
     Card(
         modifier = modifier
             .fillMaxWidth()
@@ -307,20 +317,28 @@ private fun SettingsMenuCategoryItem(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
     ) {
         Row(
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = if (effectiveSubtitle == null) 14.dp else 16.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             UnifiedRoundedSquareIcon(icon = icon)
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
+                    text = title,
+                    style = if (conciseMode) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (effectiveSubtitle != null) {
+                    Text(
+                        text = effectiveSubtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
             Icon(Icons.Default.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -332,20 +350,22 @@ private fun AppearanceAndDirectorySettingsPage(
     preferences: AppPreferences,
     viewModel: SettingsViewModel
 ) {
+    val strings = LocalAppStrings.current
+    val conciseMode = LocalConciseMode.current
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(if (conciseMode) 10.dp else 14.dp)
     ) {
         item {
-            SettingsGroupCard("界面外观") {
-                Text("主题模式", style = MaterialTheme.typography.labelLarge)
+            SettingsGroupCard(strings.sectionAppearance) {
+                Text(strings.themeMode, style = MaterialTheme.typography.labelLarge)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(ThemeMode.entries) { mode ->
                         FilterChip(
                             selected = preferences.themeMode == mode,
                             onClick = { viewModel.updateAppearanceAndDirectory(themeMode = mode) },
-                            label = { Text(mode.label) },
+                            label = { Text(mode.localizedLabel(strings)) },
                             modifier = Modifier.testTag("theme_mode_${mode.name.lowercase()}")
                         )
                     }
@@ -353,8 +373,8 @@ private fun AppearanceAndDirectorySettingsPage(
 
                 if (preferences.themeMode == ThemeMode.DARK || preferences.themeMode == ThemeMode.SYSTEM) {
                     SwitchPreferenceRow(
-                        title = "深色时启用 OLED 纯黑背景",
-                        subtitle = "将深色页面背景与底栏纯黑化 (#000000)，节省 AMOLED 屏幕功耗",
+                        title = strings.oledPureBlack,
+                        subtitle = strings.oledPureBlackDesc,
                         checked = preferences.oledPureBlack,
                         onCheckedChange = { viewModel.updateAppearanceAndDirectory(oledPureBlack = it) },
                         modifier = Modifier.testTag("switch_oled_pure_black")
@@ -362,7 +382,7 @@ private fun AppearanceAndDirectorySettingsPage(
                 }
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Text("配色主题", style = MaterialTheme.typography.labelLarge)
+                Text(strings.themePreset, style = MaterialTheme.typography.labelLarge)
                 val isDarkPreview = preferences.themeMode == ThemeMode.DARK || preferences.themeMode == ThemeMode.AMOLED
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(ThemePreset.entries) { preset ->
@@ -381,20 +401,20 @@ private fun AppearanceAndDirectorySettingsPage(
                                         .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
                                 )
                             },
-                            label = { Text(preset.label) },
+                            label = { Text(preset.localizedLabel(strings)) },
                             modifier = Modifier.testTag("theme_preset_${preset.name.lowercase()}")
                         )
                     }
                 }
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Text("书架模式", style = MaterialTheme.typography.labelLarge)
+                Text(strings.bookshelfMode, style = MaterialTheme.typography.labelLarge)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     BookshelfMode.entries.forEach { mode ->
                         FilterChip(
                             selected = preferences.bookshelfMode == mode,
                             onClick = { viewModel.updateAppearanceAndDirectory(bookshelfMode = mode) },
-                            label = { Text(mode.label) },
+                            label = { Text(mode.localizedLabel(strings)) },
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("bookshelf_mode_${mode.name.lowercase()}")
@@ -402,8 +422,12 @@ private fun AppearanceAndDirectorySettingsPage(
                     }
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Text("书架封面网格列数", style = MaterialTheme.typography.labelLarge)
-                val gridOpts = listOf(0 to "自适应", 2 to "2 列", 3 to "3 列", 4 to "4 列")
+                Text(strings.gridColumns, style = MaterialTheme.typography.labelLarge)
+                val gridOpts = if (strings.language == AppLanguage.EN) {
+                    listOf(0 to strings.adaptive, 2 to "2", 3 to "3", 4 to "4")
+                } else {
+                    listOf(0 to strings.adaptive, 2 to "2 列", 3 to "3 列", 4 to "4 列")
+                }
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(gridOpts) { (cols, label) ->
                         FilterChip(
@@ -415,16 +439,16 @@ private fun AppearanceAndDirectorySettingsPage(
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 SwitchPreferenceRow(
-                    title = "显示书架顶部推荐区域",
-                    subtitle = "关闭后可隐藏书架顶部的最近阅读卡片区域，展示更多封面网格",
+                    title = strings.showHeroBanner,
+                    subtitle = strings.showHeroBannerDesc,
                     checked = preferences.showLibraryHeroBanner,
                     onCheckedChange = { viewModel.updateAppearanceAndDirectory(showLibraryHeroBanner = it) },
                     modifier = Modifier.testTag("switch_show_library_hero_banner")
                 )
                 if (preferences.showLibraryHeroBanner) {
                     SwitchPreferenceRow(
-                        title = "顶部背景跟随最近阅读漫画封面",
-                        subtitle = "关闭后隐藏顶部卡片背景图片，仅保留纯色渐变卡片",
+                        title = strings.showHeroImage,
+                        subtitle = strings.showHeroImageDesc,
                         checked = preferences.showLibraryHeroImage,
                         onCheckedChange = { viewModel.updateAppearanceAndDirectory(showLibraryHeroImage = it) },
                         modifier = Modifier.testTag("switch_show_library_hero_image")
@@ -434,55 +458,57 @@ private fun AppearanceAndDirectorySettingsPage(
         }
 
         item {
-            SettingsGroupCard("目录浏览与文件管理") {
+            SettingsGroupCard(strings.sectionDirectoryFiles) {
                 SwitchPreferenceRow(
-                    title = "每次启动保持上次访问的文件目录位置",
-                    subtitle = "开启后重新打开软件时，目录浏览将自动恢复到上次停留的文件夹",
+                    title = strings.rememberLastDir,
+                    subtitle = strings.rememberLastDirDesc,
                     checked = preferences.rememberLastDirectory,
                     onCheckedChange = { viewModel.updateAppearanceAndDirectory(rememberLastDirectory = it) },
                     modifier = Modifier.testTag("switch_remember_last_directory")
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Text("目录文件排序方式", style = MaterialTheme.typography.labelLarge)
+                Text(strings.dirSortOrder, style = MaterialTheme.typography.labelLarge)
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     DirectorySortOrder.entries.forEach { order ->
                         FilterChip(
                             selected = preferences.directorySortOrder == order,
                             onClick = { viewModel.updateAppearanceAndDirectory(sortOrder = order) },
-                            label = { Text(order.label) },
+                            label = { Text(order.localizedLabel(strings)) },
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Text("LANraragi 书库独立排序方式", style = MaterialTheme.typography.labelLarge)
+                Text(strings.lrrSortOrder, style = MaterialTheme.typography.labelLarge)
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     LanraragiSortOrder.entries.forEach { order ->
                         FilterChip(
                             selected = preferences.lanraragiSortOrder == order,
                             onClick = { viewModel.updateAppearanceAndDirectory(lanraragiSortOrder = order) },
-                            label = { Text(order.label) },
+                            label = { Text(order.localizedLabel(strings)) },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("lanraragi_sort_${order.name.lowercase()}")
                         )
                     }
                 }
-                Text(
-                    text = "此排序设置仅作用于 LANraragi 书库，与常规目录排序相互独立。注：LANraragi 官方接口未记录全站访问热度/点击量，暂不支持「热门」排序。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                if (!conciseMode) {
+                    Text(
+                        text = strings.lrrSortNote,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 SwitchPreferenceRow(
-                    title = "显示隐藏文件 (以 . 开头)",
-                    subtitle = "默认过滤系统隐藏文件与缩略图缓存目录",
+                    title = strings.showHiddenFiles,
+                    subtitle = strings.showHiddenFilesDesc,
                     checked = preferences.showHiddenFiles,
                     onCheckedChange = { viewModel.updateAppearanceAndDirectory(showHiddenFiles = it) }
                 )
                 SwitchPreferenceRow(
-                    title = "浏览或打开时自动生成并缓存本地封面",
-                    subtitle = "不预先全盘遍历网络目录；在正常浏览或打开时自动提取首页保存至本地",
+                    title = strings.autoGenCovers,
+                    subtitle = strings.autoGenCoversDesc,
                     checked = preferences.autoGenerateCoversDefault,
                     onCheckedChange = { viewModel.updateAppearanceAndDirectory(autoGenCovers = it) }
                 )
@@ -497,46 +523,48 @@ private fun ReaderGeneralSettingsPage(
     readingProgressCount: Int,
     viewModel: SettingsViewModel
 ) {
+    val strings = LocalAppStrings.current
+    val conciseMode = LocalConciseMode.current
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(if (conciseMode) 10.dp else 14.dp)
     ) {
         item {
-            SettingsGroupCard("翻页与排版默认值") {
-                Text("默认阅读方向", style = MaterialTheme.typography.labelLarge)
+            SettingsGroupCard(strings.sectionPagingLayout) {
+                Text(strings.defaultReadingMode, style = MaterialTheme.typography.labelLarge)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(ReadingMode.entries) { mode ->
                         FilterChip(
                             selected = preferences.defaultReadingMode == mode,
                             onClick = { viewModel.updateReaderDefaults(readingMode = mode) },
-                            label = { Text(mode.label) }
+                            label = { Text(mode.localizedLabel(strings)) }
                         )
                     }
                 }
-                Text("默认单双页排版", style = MaterialTheme.typography.labelLarge)
+                Text(strings.defaultPageLayout, style = MaterialTheme.typography.labelLarge)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(PageLayout.entries) { layout ->
                         FilterChip(
                             selected = preferences.defaultPageLayout == layout,
                             onClick = { viewModel.updateReaderDefaults(pageLayout = layout) },
-                            label = { Text(layout.label) }
+                            label = { Text(layout.localizedLabel(strings)) }
                         )
                     }
                 }
                 SwitchPreferenceRow(
-                    title = "双页模式下首页（封面）单独显示",
-                    subtitle = "避免封面与正文第 2 页错位拼合",
+                    title = strings.separateCover,
+                    subtitle = strings.separateCoverDesc,
                     checked = preferences.dualPageSeparateCover,
                     onCheckedChange = { viewModel.updateReaderDefaults(dualPageSeparateCover = it) }
                 )
-                Text("默认画面缩放适应", style = MaterialTheme.typography.labelLarge)
+                Text(strings.defaultScaleFit, style = MaterialTheme.typography.labelLarge)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(ScaleFitMode.entries) { fit ->
                         FilterChip(
                             selected = preferences.defaultScaleFitMode == fit,
                             onClick = { viewModel.updateReaderDefaults(scaleFitMode = fit) },
-                            label = { Text(fit.label) }
+                            label = { Text(fit.localizedLabel(strings)) }
                         )
                     }
                 }
@@ -544,60 +572,66 @@ private fun ReaderGeneralSettingsPage(
         }
 
         item {
-            SettingsGroupCard("画布、方向与辅助") {
-                Text("阅读画布背景色", style = MaterialTheme.typography.labelLarge)
+            SettingsGroupCard(strings.sectionCanvasAssist) {
+                Text(strings.readerBackground, style = MaterialTheme.typography.labelLarge)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(ReaderBackground.entries) { bg ->
                         FilterChip(
                             selected = preferences.readerBackground == bg,
                             onClick = { viewModel.updateReaderDefaults(readerBackground = bg) },
-                            label = { Text(bg.label) }
+                            label = { Text(bg.localizedLabel(strings)) }
                         )
                     }
                 }
-                Text("默认屏幕方向策略", style = MaterialTheme.typography.labelLarge)
+                Text(strings.orientationPolicy, style = MaterialTheme.typography.labelLarge)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(OrientationPolicy.entries) { pol ->
                         FilterChip(
                             selected = preferences.orientationPolicy == pol,
                             onClick = { viewModel.updateReaderDefaults(orientationPolicy = pol) },
-                            label = { Text(pol.label) }
+                            label = { Text(pol.localizedLabel(strings)) }
                         )
                     }
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 SwitchPreferenceRow(
-                    title = "默认自动裁切扫描白边",
-                    subtitle = "去除老旧扫描漫页面四周多余空白边框",
+                    title = strings.autoCropMargins,
+                    subtitle = strings.autoCropMarginsDesc,
                     checked = preferences.defaultCropMargins,
                     onCheckedChange = { viewModel.updateReaderDefaults(defaultCropMargins = it) }
                 )
                 SwitchPreferenceRow(
-                    title = "翻页平滑过渡动画",
-                    subtitle = "关闭可实现零延迟瞬时切页",
+                    title = strings.pageTurnAnim,
+                    subtitle = strings.pageTurnAnimDesc,
                     checked = preferences.pageTurnAnimation,
                     onCheckedChange = { viewModel.updateReaderDefaults(pageAnim = it) },
                     modifier = Modifier.testTag("switch_page_turn_animation")
                 )
                 if (preferences.pageTurnAnimation) {
-                    Text("翻页动画风格", style = MaterialTheme.typography.labelLarge)
+                    Text(strings.pageTurnStyle, style = MaterialTheme.typography.labelLarge)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(PageTurnStyle.entries) { style ->
                             FilterChip(
                                 selected = preferences.pageTurnStyle == style,
                                 onClick = { viewModel.updateReaderDefaults(pageTurnStyle = style) },
-                                label = { Text(style.label) },
+                                label = { Text(style.localizedLabel(strings)) },
                                 modifier = Modifier.testTag("page_turn_style_${style.name.lowercase()}")
                             )
                         }
                     }
+                    if (!conciseMode) {
+                        Text(
+                            text = preferences.pageTurnStyle.localizedDesc(strings),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     Text(
-                        text = preferences.pageTurnStyle.description,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = "翻页动画速度（${preferences.pageTurnDurationMs} ms）",
+                        text = if (strings.language == AppLanguage.EN) {
+                            "Animation Speed (${preferences.pageTurnDurationMs} ms)"
+                        } else {
+                            "翻页动画速度（${preferences.pageTurnDurationMs} ms）"
+                        },
                         style = MaterialTheme.typography.labelLarge
                     )
                     Slider(
@@ -606,7 +640,11 @@ private fun ReaderGeneralSettingsPage(
                         valueRange = 120f..600f,
                         modifier = Modifier.testTag("page_turn_duration_slider")
                     )
-                    val speedPresets = listOf(150 to "极速 150ms", 280 to "标准 280ms", 450 to "舒缓 450ms")
+                    val speedPresets = if (strings.language == AppLanguage.EN) {
+                        listOf(150 to "Fast 150ms", 280 to "Normal 280ms", 450 to "Smooth 450ms")
+                    } else {
+                        listOf(150 to "极速 150ms", 280 to "标准 280ms", 450 to "舒缓 450ms")
+                    }
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(speedPresets) { (ms, label) ->
                             FilterChip(
@@ -619,13 +657,13 @@ private fun ReaderGeneralSettingsPage(
                     }
                 }
                 SwitchPreferenceRow(
-                    title = "阅读时保持屏幕常亮",
+                    title = strings.keepScreenOn,
                     checked = preferences.keepScreenOn,
                     onCheckedChange = { viewModel.updateReaderDefaults(keepScreenOn = it) }
                 )
                 SwitchPreferenceRow(
-                    title = "沉浸阅读底部极简状态角标",
-                    subtitle = "在屏幕右下角显示页码、当前时间与超分状态",
+                    title = strings.statusOverlay,
+                    subtitle = strings.statusOverlayDesc,
                     checked = preferences.showReaderStatusOverlay,
                     onCheckedChange = { viewModel.updateReaderDefaults(showOverlay = it) }
                 )
@@ -633,18 +671,25 @@ private fun ReaderGeneralSettingsPage(
         }
 
         item {
-            SettingsGroupCard("PDF 漫画高清渲染引擎") {
-                Text(
-                    text = "针对图文/扫描类 PDF 漫画，使用打印级抗锯齿算法与高分辨率光栅化，防止小字与网点发糊：",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            SettingsGroupCard(strings.sectionPdfEngine) {
+                if (!conciseMode) {
+                    Text(
+                        text = strings.pdfEngineDesc,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     PdfRenderQuality.entries.forEach { quality ->
+                        val chipLabel = if (conciseMode) {
+                            quality.localizedLabel(strings)
+                        } else {
+                            "${quality.localizedLabel(strings)} · ${quality.localizedDesc(strings)}"
+                        }
                         FilterChip(
                             selected = preferences.defaultPdfQuality == quality,
                             onClick = { viewModel.updateReaderDefaults(pdfQuality = quality) },
-                            label = { Text("${quality.label} · ${quality.description}") },
+                            label = { Text(chipLabel) },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("settings_pdf_quality_${quality.name}")
@@ -663,7 +708,6 @@ private fun ReaderGeneralSettingsPage(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun EnhancementAndColorSettingsPage(
     preferences: AppPreferences,
@@ -680,31 +724,39 @@ private fun EnhancementAndColorSettingsPage(
         }
     }
 
+    val strings = LocalAppStrings.current
+    val conciseMode = LocalConciseMode.current
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(if (conciseMode) 10.dp else 14.dp)
     ) {
         item {
-            SettingsGroupCard("离线画质增强路线与默认引擎（互斥）") {
-                Text("新漫画默认增强路线", style = MaterialTheme.typography.labelLarge)
+            SettingsGroupCard(strings.sectionEnhancementEngine) {
+                Text(strings.defaultEnhancementRoute, style = MaterialTheme.typography.labelLarge)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(EnhancementType.entries) { type ->
                         FilterChip(
                             selected = preferences.defaultEnhancementType == type,
                             onClick = { viewModel.updateDefaultEnhancement(type) },
-                            label = { Text(type.label) }
+                            label = { Text(type.localizedLabel(strings)) }
                         )
                     }
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Text("普通缩放默认插值（关闭增强时使用）", style = MaterialTheme.typography.labelLarge)
+                Text(strings.plainScaleDefault, style = MaterialTheme.typography.labelLarge)
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     PlainScaleAlgorithm.entries.forEach { algo ->
+                        val chipLabel = if (conciseMode) {
+                            algo.localizedLabel(strings)
+                        } else {
+                            "${algo.localizedLabel(strings)} · ${algo.localizedDesc(strings)}"
+                        }
                         FilterChip(
                             selected = preferences.defaultPlainScaleAlgorithm == algo,
                             onClick = { viewModel.updateDefaultPlainScale(algo) },
-                            label = { Text("${algo.label} · ${algo.description}") },
+                            label = { Text(chipLabel) },
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
@@ -713,32 +765,39 @@ private fun EnhancementAndColorSettingsPage(
         }
 
         item {
-            SettingsGroupCard("路线 A：Anime4K GLSL 着色器预设") {
-                Text(
-                    "实时线条增强、去模糊与抗锯齿（非深度学习超分，延迟极低）",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            SettingsGroupCard(strings.sectionAnime4k) {
+                if (!conciseMode) {
+                    Text(
+                        strings.anime4kIntro,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Anime4kMode.entries.forEach { mode ->
+                        val chipLabel = if (conciseMode) {
+                            mode.localizedLabel(strings)
+                        } else {
+                            "${mode.localizedLabel(strings)} · ${mode.localizedDesc(strings)}"
+                        }
                         FilterChip(
                             selected = preferences.defaultAnime4kMode == mode,
                             onClick = { viewModel.updateDefaultAnime4k(mode = mode) },
-                            label = { Text("${mode.label} · ${mode.description}") },
+                            label = { Text(chipLabel) },
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 SwitchPreferenceRow(
-                    title = "默认开启「细化线条」",
-                    subtitle = "定向梯度收缩模糊边缘，让扫描线稿更利落",
+                    title = strings.anime4kThinLines,
+                    subtitle = strings.anime4kThinLinesDesc,
                     checked = preferences.defaultAnime4kThinLines,
                     onCheckedChange = { viewModel.updateDefaultAnime4k(thinLines = it) }
                 )
                 SwitchPreferenceRow(
-                    title = "默认开启「线条加黑」",
-                    subtitle = "局部高通压暗墨线笔画，保持白底干净",
+                    title = strings.anime4kDarkenLines,
+                    subtitle = strings.anime4kDarkenLinesDesc,
                     checked = preferences.defaultAnime4kDarkenLines,
                     onCheckedChange = { viewModel.updateDefaultAnime4k(darkenLines = it) }
                 )
@@ -746,101 +805,137 @@ private fun EnhancementAndColorSettingsPage(
         }
 
         item {
-            SettingsGroupCard("路线 B：Waifu2x CNN 降噪与 2× 超分预设") {
-                Text(
-                    "离线多通道 Conv3×3 + LeakyReLU + SubPixel 2× 模型（10 组开源衍生权重）",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+            SettingsGroupCard(strings.sectionWaifu2x) {
+                if (!conciseMode) {
+                    Text(
+                        strings.waifu2xIntro,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                WrappingFlowRow(
+                    horizontalSpacing = 6.dp,
+                    verticalSpacing = 4.dp
                 ) {
                     Waifu2xPreset.entries.forEach { preset ->
                         FilterChip(
                             selected = preferences.defaultWaifu2xPreset == preset,
                             onClick = { viewModel.updateDefaultWaifu2xPreset(preset) },
-                            label = { Text(preset.label) }
+                            label = { Text(preset.localizedLabel(strings)) }
                         )
                     }
                 }
-                Text(
-                    text = "当前说明：${preferences.defaultWaifu2xPreset.description}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
-        }
-
-        item {
-            SettingsGroupCard("性能调度、防抖间隔与机型降级策略") {
-                SwitchPreferenceRow(
-                    title = "画质增强过渡动画",
-                    subtitle = "原图先瞬间呈现，增强结果就绪后平滑淡入",
-                    checked = preferences.enhancementTransitionEnabled,
-                    onCheckedChange = { viewModel.updateEnhancementPipelineSettings(transitionEnabled = it) }
-                )
-                Text("增强时间间隔防抖（${preferences.enhancementIntervalMs} ms）", style = MaterialTheme.typography.labelLarge)
-                Text(
-                    "快速连续翻页时跳过中间页的重负载推理，防止老旧手机卡顿",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(listOf(0, 150, 250, 400, 700)) { ms ->
-                        FilterChip(
-                            selected = preferences.enhancementIntervalMs == ms,
-                            onClick = { viewModel.updateEnhancementPipelineSettings(intervalMs = ms) },
-                            label = { Text(if (ms == 0) "0ms 立即" else "${ms}ms") }
-                        )
-                    }
-                }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Text("老旧/低端设备降级策略", style = MaterialTheme.typography.labelLarge)
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    PerformanceDegradePolicy.entries.forEach { pol ->
-                        FilterChip(
-                            selected = preferences.performanceDegradePolicy == pol,
-                            onClick = { viewModel.updateEnhancementPipelineSettings(degradePolicy = pol) },
-                            label = { Text("${pol.label} · ${pol.description}") },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                }
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
+                if (!conciseMode && strings.language == AppLanguage.ZH) {
                     Text(
-                        text = "当前设备探测：RAM ${runtimeProfile.totalRamMb}MB · ${runtimeProfile.cpuCores}核 · " +
-                            "输出上限 ${runtimeProfile.maxOutputDim}px · 分块 ${runtimeProfile.waifu2xTileSize}px · " +
-                            "CNN 隐藏层 ${runtimeProfile.waifu2xHiddenLayers} 层" +
-                            (runtimeProfile.degradeReason?.let { "\n降级状态：$it" } ?: "\n状态：完整画质管线就绪"),
+                        text = "${strings.currentDescPrefix}${preferences.defaultWaifu2xPreset.description}",
                         style = MaterialTheme.typography.bodySmall,
-                        fontFamily = MonoFontFamily,
-                        modifier = Modifier.padding(10.dp)
+                        color = MaterialTheme.colorScheme.primary
                     )
                 }
             }
         }
 
         item {
-            SettingsGroupCard("模型与权重管理（可替换扩展入口）") {
+            SettingsGroupCard(strings.sectionPerfPolicy) {
+                SwitchPreferenceRow(
+                    title = strings.enhanceTransition,
+                    subtitle = strings.enhanceTransitionDesc,
+                    checked = preferences.enhancementTransitionEnabled,
+                    onCheckedChange = { viewModel.updateEnhancementPipelineSettings(transitionEnabled = it) }
+                )
+                Text(
+                    if (strings.language == AppLanguage.EN) {
+                        "Enhancement Delay (${preferences.enhancementIntervalMs} ms)"
+                    } else {
+                        "增强防抖间隔（${preferences.enhancementIntervalMs} ms）"
+                    },
+                    style = MaterialTheme.typography.labelLarge
+                )
+                if (!conciseMode) {
+                    Text(
+                        strings.enhanceDebounceDesc,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(listOf(0, 150, 250, 400, 700)) { ms ->
+                        FilterChip(
+                            selected = preferences.enhancementIntervalMs == ms,
+                            onClick = { viewModel.updateEnhancementPipelineSettings(intervalMs = ms) },
+                            label = {
+                                Text(
+                                    if (ms == 0) {
+                                        if (strings.language == AppLanguage.EN) "0ms" else "0ms 立即"
+                                    } else "${ms}ms"
+                                )
+                            }
+                        )
+                    }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Text(strings.degradePolicy, style = MaterialTheme.typography.labelLarge)
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    PerformanceDegradePolicy.entries.forEach { pol ->
+                        val chipLabel = if (conciseMode) {
+                            pol.localizedLabel(strings)
+                        } else {
+                            "${pol.localizedLabel(strings)} · ${pol.localizedDesc(strings)}"
+                        }
+                        FilterChip(
+                            selected = preferences.performanceDegradePolicy == pol,
+                            onClick = { viewModel.updateEnhancementPipelineSettings(degradePolicy = pol) },
+                            label = { Text(chipLabel) },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+                if (!conciseMode) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        val telemetry = if (strings.language == AppLanguage.EN) {
+                            "Device: RAM ${runtimeProfile.totalRamMb}MB · ${runtimeProfile.cpuCores} cores · " +
+                                "Max ${runtimeProfile.maxOutputDim}px · Tile ${runtimeProfile.waifu2xTileSize}px · " +
+                                "Layers ${runtimeProfile.waifu2xHiddenLayers}" +
+                                (runtimeProfile.degradeReason?.let { "\nFallback: $it" } ?: "\nStatus: Full quality ready")
+                        } else {
+                            "当前设备探测：RAM ${runtimeProfile.totalRamMb}MB · ${runtimeProfile.cpuCores}核 · " +
+                                "输出上限 ${runtimeProfile.maxOutputDim}px · 分块 ${runtimeProfile.waifu2xTileSize}px · " +
+                                "CNN 隐藏层 ${runtimeProfile.waifu2xHiddenLayers} 层" +
+                                (runtimeProfile.degradeReason?.let { "\n降级状态：$it" } ?: "\n状态：完整画质管线就绪")
+                        }
+                        Text(
+                            text = telemetry,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontFamily = MonoFontFamily,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        item {
+            SettingsGroupCard(strings.sectionModelWeights) {
                 Text(
                     text = if (preferences.customWaifu2xModelName.isNullOrBlank()) {
-                        "当前权重：内置开源 Waifu2x UpConv7 衍生轻量权重（10 组全离线）"
+                        strings.builtinModelLabel
                     } else {
-                        "当前已导入自定义模型：${preferences.customWaifu2xModelName}"
+                        "${strings.customModelPrefix}${preferences.customWaifu2xModelName}"
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Medium
                 )
-                Text(
-                    "支持导入本地 `.tflite`（通过 LiteRT GPU/CPU 引擎运行）或标准 Waifu2x `.json` 权重文件，全过程离线不上传。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                if (!conciseMode) {
+                    Text(
+                        strings.modelImportDesc,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(
                         onClick = {
@@ -850,14 +945,14 @@ private fun EnhancementAndColorSettingsPage(
                         },
                         modifier = Modifier.testTag("import_waifu2x_model_button")
                     ) {
-                        Text("导入/替换模型权重")
+                        Text(strings.importModelBtn)
                     }
                     if (!preferences.customWaifu2xModelPath.isNullOrBlank()) {
                         OutlinedButton(
                             onClick = { viewModel.clearCustomWaifu2xModel() },
                             modifier = Modifier.testTag("reset_waifu2x_model_button")
                         ) {
-                            Text("恢复内置权重")
+                            Text(strings.resetModelBtn)
                         }
                     }
                 }
@@ -865,16 +960,19 @@ private fun EnhancementAndColorSettingsPage(
         }
 
         item {
-            SettingsGroupCard("默认图像色彩与护眼滤镜") {
-                Text("默认暖色护眼滤镜 (${(preferences.defaultWarmEyeCare * 100).roundToInt()}%)", style = MaterialTheme.typography.bodyMedium)
+            SettingsGroupCard(strings.sectionColorFilter) {
+                Text(
+                    "${strings.warmEyeCare} (${(preferences.defaultWarmEyeCare * 100).roundToInt()}%)",
+                    style = MaterialTheme.typography.bodyMedium
+                )
                 Slider(
                     value = preferences.defaultWarmEyeCare,
                     onValueChange = { viewModel.updateColorDefaults(warmEyeCare = it) },
                     valueRange = 0f..0.45f
                 )
                 SwitchPreferenceRow(
-                    title = "默认开启反色夜间模式",
-                    subtitle = "将白底黑字反转呈现，适合暗光环境阅读黑白漫",
+                    title = strings.invertColors,
+                    subtitle = strings.invertColorsDesc,
                     checked = preferences.defaultInvertColors,
                     onCheckedChange = { viewModel.updateColorDefaults(invertColors = it) }
                 )
@@ -888,37 +986,45 @@ private fun GesturesAndControlsSettingsPage(
     preferences: AppPreferences,
     viewModel: SettingsViewModel
 ) {
+    val strings = LocalAppStrings.current
+    val conciseMode = LocalConciseMode.current
     var editingZoneIndex by remember { mutableStateOf<Int?>(null) }
     var editingGestureSlot by remember { mutableStateOf<String?>(null) }
-    val zoneLabels = listOf(
-        "左上", "中上", "右上",
-        "左中", "中心", "右中",
-        "左下", "中下", "右下"
-    )
+    val zoneLabels = if (strings.language == AppLanguage.EN) {
+        listOf("TL", "TC", "TR", "ML", "Center", "MR", "BL", "BC", "BR")
+    } else {
+        listOf("左上", "中上", "右上", "左中", "中心", "右中", "左下", "中下", "右下")
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(if (conciseMode) 10.dp else 14.dp)
     ) {
         item {
-            SettingsGroupCard("快捷方案与九宫格触控热区") {
-                Text("方案预设 (${preferences.gestureSettings.presetName})", style = MaterialTheme.typography.labelLarge)
+            SettingsGroupCard(strings.sectionTapZones) {
+                val presetOptions = listOf(
+                    "经典九宫格" to strings.gesturePresetClassic,
+                    "单手拇指阅读" to strings.gesturePresetThumb,
+                    "条漫沉浸" to strings.gesturePresetWebtoon
+                )
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(listOf("经典九宫格", "单手拇指阅读", "条漫沉浸")) { preset ->
+                    items(presetOptions) { (key, label) ->
                         FilterChip(
-                            selected = preferences.gestureSettings.presetName == preset,
-                            onClick = { viewModel.applyGesturePreset(preset) },
-                            label = { Text(preset) }
+                            selected = preferences.gestureSettings.presetName == key,
+                            onClick = { viewModel.applyGesturePreset(key) },
+                            label = { Text(label) }
                         )
                     }
                 }
 
-                Text(
-                    "点击下方九宫格任意区域，自定义该热区对应的操作：",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                if (!conciseMode) {
+                    Text(
+                        strings.tapZoneHint,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
 
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                     for (row in 0 until 3) {
@@ -944,7 +1050,7 @@ private fun GesturesAndControlsSettingsPage(
                                         Text(zoneLabels[idx], style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         Spacer(Modifier.height(2.dp))
                                         Text(
-                                            text = action.label,
+                                            text = action.localizedLabel(strings),
                                             style = MaterialTheme.typography.bodySmall,
                                             fontWeight = FontWeight.SemiBold,
                                             textAlign = TextAlign.Center,
@@ -961,40 +1067,40 @@ private fun GesturesAndControlsSettingsPage(
         }
 
         item {
-            SettingsGroupCard("进阶手势与物理按键") {
-                GestureBindingRow("双击画面", preferences.gestureSettings.doubleTapAction.label) {
+            SettingsGroupCard(strings.sectionExtraGestures) {
+                GestureBindingRow(strings.doubleTap, preferences.gestureSettings.doubleTapAction.localizedLabel(strings)) {
                     editingGestureSlot = "doubleTap"
                 }
-                GestureBindingRow("长按画面", preferences.gestureSettings.longPressAction.label) {
+                GestureBindingRow(strings.longPress, preferences.gestureSettings.longPressAction.localizedLabel(strings)) {
                     editingGestureSlot = "longPress"
                 }
-                GestureBindingRow("双指轻触", preferences.gestureSettings.twoFingerTapAction.label) {
+                GestureBindingRow(strings.twoFingerTap, preferences.gestureSettings.twoFingerTapAction.localizedLabel(strings)) {
                     editingGestureSlot = "twoFingerTap"
                 }
-                GestureBindingRow("上滑快捷手势", preferences.gestureSettings.swipeUpAction.label) {
+                GestureBindingRow(strings.swipeUp, preferences.gestureSettings.swipeUpAction.localizedLabel(strings)) {
                     editingGestureSlot = "swipeUp"
                 }
-                GestureBindingRow("下滑快捷手势", preferences.gestureSettings.swipeDownAction.label) {
+                GestureBindingRow(strings.swipeDown, preferences.gestureSettings.swipeDownAction.localizedLabel(strings)) {
                     editingGestureSlot = "swipeDown"
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                GestureBindingRow("左边缘上下滑动", preferences.gestureSettings.leftEdgeSlideAction.label) {
+                GestureBindingRow(strings.leftEdgeSlide, preferences.gestureSettings.leftEdgeSlideAction.localizedLabel(strings)) {
                     val next = EdgeSlideAction.entries[(preferences.gestureSettings.leftEdgeSlideAction.ordinal + 1) % EdgeSlideAction.entries.size]
                     viewModel.updateExtraGesture(leftEdge = next)
                 }
-                GestureBindingRow("右边缘上下滑动", preferences.gestureSettings.rightEdgeSlideAction.label) {
+                GestureBindingRow(strings.rightEdgeSlide, preferences.gestureSettings.rightEdgeSlideAction.localizedLabel(strings)) {
                     val next = EdgeSlideAction.entries[(preferences.gestureSettings.rightEdgeSlideAction.ordinal + 1) % EdgeSlideAction.entries.size]
                     viewModel.updateExtraGesture(rightEdge = next)
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 SwitchPreferenceRow(
-                    title = "音量键翻页",
+                    title = strings.volumeKeys,
                     checked = preferences.gestureSettings.volumeKeysEnabled,
                     onCheckedChange = { viewModel.updateExtraGesture(volumeKeysEnabled = it) }
                 )
                 if (preferences.gestureSettings.volumeKeysEnabled) {
                     SwitchPreferenceRow(
-                        title = "反转音量键方向 (音量+为上一页)",
+                        title = strings.volumeKeysInvert,
                         checked = preferences.gestureSettings.volumeKeysInverted,
                         onCheckedChange = { viewModel.updateExtraGesture(volumeKeysInverted = it) }
                     )
@@ -1005,7 +1111,11 @@ private fun GesturesAndControlsSettingsPage(
 
     editingZoneIndex?.let { zoneIdx ->
         ActionPickerDialog(
-            title = "设置「${zoneLabels[zoneIdx]}」热区动作",
+            title = if (strings.language == AppLanguage.EN) {
+                "Action for ${zoneLabels[zoneIdx]}"
+            } else {
+                "设置「${zoneLabels[zoneIdx]}」热区动作"
+            },
             selected = preferences.gestureSettings.tapZones.getOrElse(zoneIdx) { ReaderAction.NONE },
             onDismiss = { editingZoneIndex = null },
             onSelect = { act ->
@@ -1024,7 +1134,7 @@ private fun GesturesAndControlsSettingsPage(
             else -> preferences.gestureSettings.swipeDownAction
         }
         ActionPickerDialog(
-            title = "选择手势绑定操作",
+            title = strings.pickActionTitle,
             selected = current,
             onDismiss = { editingGestureSlot = null },
             onSelect = { act ->
@@ -1048,24 +1158,38 @@ private fun NetworkAndCacheSettingsPage(
     readingProgressCount: Int,
     viewModel: SettingsViewModel
 ) {
+    val strings = LocalAppStrings.current
+    val conciseMode = LocalConciseMode.current
     var showConfirmClearAll by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(if (conciseMode) 10.dp else 14.dp)
     ) {
         item {
-            SettingsGroupCard("网络漫画加载方式") {
+            SettingsGroupCard(strings.sectionNetworkLoad) {
                 NetworkLoadMode.entries.forEach { mode ->
+                    val chipLabel = if (conciseMode) {
+                        mode.localizedLabel(strings)
+                    } else {
+                        "${mode.localizedLabel(strings)} · ${mode.localizedDesc(strings)}"
+                    }
                     FilterChip(
                         selected = preferences.defaultNetworkLoadMode == mode,
                         onClick = { viewModel.updateDefaultNetworkMode(mode) },
-                        label = { Text("${mode.label} · ${mode.description}") },
+                        label = { Text(chipLabel) },
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
-                Text("边看边缓存预读页数：向后预读 ${preferences.prefetchPageCount} 页", style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    if (strings.language == AppLanguage.EN) {
+                        "Prefetch ahead: ${preferences.prefetchPageCount} pages"
+                    } else {
+                        "向后预读页数：${preferences.prefetchPageCount} 页"
+                    },
+                    style = MaterialTheme.typography.bodyMedium
+                )
                 Slider(
                     value = preferences.prefetchPageCount.toFloat(),
                     onValueChange = { viewModel.updatePrefetchCount(it.roundToInt()) },
@@ -1076,7 +1200,7 @@ private fun NetworkAndCacheSettingsPage(
         }
 
         item {
-            SettingsGroupCard("缓存大小限制与清理") {
+            SettingsGroupCard(strings.sectionCacheManage) {
                 val maxBytes = if (preferences.maxCacheSizeMb > 0) preferences.maxCacheSizeMb * 1024L * 1024L else 1L
                 val usageRatio = if (preferences.maxCacheSizeMb > 0) {
                     (cacheStats.totalBytes.toFloat() / maxBytes).coerceIn(0f, 1f)
@@ -1087,12 +1211,20 @@ private fun NetworkAndCacheSettingsPage(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "当前占用 ${CacheManager.formatBytes(cacheStats.totalBytes)}",
+                        text = if (strings.language == AppLanguage.EN) {
+                            "Used ${CacheManager.formatBytes(cacheStats.totalBytes)}"
+                        } else {
+                            "当前占用 ${CacheManager.formatBytes(cacheStats.totalBytes)}"
+                        },
                         style = MaterialTheme.typography.titleSmall,
                         fontFamily = MonoFontFamily
                     )
                     Text(
-                        text = if (preferences.maxCacheSizeMb <= 0) "上限：不限制" else "上限：${preferences.maxCacheSizeMb} MB",
+                        text = if (preferences.maxCacheSizeMb <= 0) {
+                            if (strings.language == AppLanguage.EN) "Limit: ${strings.unlimited}" else "上限：${strings.unlimited}"
+                        } else {
+                            if (strings.language == AppLanguage.EN) "Limit: ${preferences.maxCacheSizeMb} MB" else "上限：${preferences.maxCacheSizeMb} MB"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         fontFamily = MonoFontFamily,
                         color = MaterialTheme.colorScheme.secondary
@@ -1108,15 +1240,15 @@ private fun NetworkAndCacheSettingsPage(
                 )
 
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    CacheStatLine("流式预读页面缓存", cacheStats.pagesBytes)
-                    CacheStatLine("完整归档离线缓存", cacheStats.archivesBytes)
-                    CacheStatLine("WebP 压缩封面缓存", cacheStats.coversBytes)
-                    CacheStatLine("目录索引与运行时压缩缓存", cacheStats.runtimeBytes)
-                    CacheStatLine("超分画质增强缓存", cacheStats.enhancedBytes)
+                    CacheStatLine(strings.cacheStatPages, cacheStats.pagesBytes)
+                    CacheStatLine(strings.cacheStatArchives, cacheStats.archivesBytes)
+                    CacheStatLine(strings.cacheStatCovers, cacheStats.coversBytes)
+                    CacheStatLine(strings.cacheStatRuntime, cacheStats.runtimeBytes)
+                    CacheStatLine(strings.cacheStatEnhanced, cacheStats.enhancedBytes)
                 }
 
-                Text("磁盘缓存上限", style = MaterialTheme.typography.labelLarge)
-                val cacheOptions = listOf(256L to "256 MB", 512L to "512 MB", 1024L to "1 GB", 2048L to "2 GB", 4096L to "4 GB", 0L to "不限")
+                Text(strings.cacheLimitLabel, style = MaterialTheme.typography.labelLarge)
+                val cacheOptions = listOf(256L to "256 MB", 512L to "512 MB", 1024L to "1 GB", 2048L to "2 GB", 4096L to "4 GB", 0L to strings.unlimited)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(cacheOptions) { (mb, label) ->
                         FilterChip(
@@ -1134,32 +1266,32 @@ private fun NetworkAndCacheSettingsPage(
                     ) {
                         Icon(Icons.Default.CleaningServices, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("清阅读缓存", maxLines = 1)
+                        Text(strings.clearReadingCache, maxLines = 1)
                     }
                     OutlinedButton(
                         onClick = { viewModel.clearCoversCache() },
                         modifier = Modifier.weight(1f).testTag("clear_cover_cache_button")
                     ) {
-                        Text("清封面缓存", maxLines = 1)
+                        Text(strings.clearCoverCache, maxLines = 1)
                     }
                 }
                 OutlinedButton(
                     onClick = { viewModel.cleanInvalidCoversNow() },
                     modifier = Modifier.fillMaxWidth().testTag("prune_invalid_covers_button")
                 ) {
-                    Text("立即检测并清理已删除源文件的失效封面")
+                    Text(strings.pruneInvalidCovers)
                 }
                 OutlinedButton(
                     onClick = { viewModel.clearEnhancedCache() },
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("清除超分增强内存与磁盘缓存")
+                    Text(strings.clearEnhancedCache)
                 }
                 OutlinedButton(
                     onClick = { viewModel.compactRuntimeStorage() },
                     modifier = Modifier.fillMaxWidth().testTag("compact_runtime_storage_button")
                 ) {
-                    Text("整理压缩数据库与运行时缓存空间")
+                    Text(strings.compactStorage)
                 }
                 FilledTonalButton(
                     onClick = { showConfirmClearAll = true },
@@ -1167,13 +1299,15 @@ private fun NetworkAndCacheSettingsPage(
                 ) {
                     Icon(Icons.Default.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("一键清空全部缓存")
+                    Text(strings.clearAllCache)
                 }
-                Text(
-                    text = "注：软件会定期自动检测源文件状态并清理已删除漫画的过期封面，也可随时点击上方按钮手动清理。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                if (!conciseMode) {
+                    Text(
+                        text = strings.cacheAutoNote,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
 
@@ -1188,8 +1322,8 @@ private fun NetworkAndCacheSettingsPage(
     if (showConfirmClearAll) {
         AlertDialog(
             onDismissRequest = { showConfirmClearAll = false },
-            title = { Text("清空全部缓存？") },
-            text = { Text("这将删除所有已下载的离线漫画归档、流式页面缓存、封面缩略图与超分缓存，不影响已记录的每本漫画阅读进度与偏好。") },
+            title = { Text(strings.clearAllCacheTitle) },
+            text = { Text(strings.clearAllCacheBody) },
             confirmButton = {
                 Button(
                     onClick = {
@@ -1197,11 +1331,11 @@ private fun NetworkAndCacheSettingsPage(
                         showConfirmClearAll = false
                     }
                 ) {
-                    Text("确认清空")
+                    Text(strings.confirmClear)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showConfirmClearAll = false }) { Text("取消") }
+                TextButton(onClick = { showConfirmClearAll = false }) { Text(strings.cancel) }
             }
         )
     }
@@ -1212,14 +1346,22 @@ private fun ReadingProgressClearCard(
     readingProgressCount: Int,
     onClearProgress: () -> Unit
 ) {
+    val strings = LocalAppStrings.current
+    val conciseMode = LocalConciseMode.current
     var showConfirmDialog by remember { mutableStateOf(false) }
 
-    SettingsGroupCard("阅读进度与最近阅读历史管理") {
-        Text(
-            text = "软件会自动在本地保存每部漫画的阅读页码与最近阅读历史，下次打开可直接续读。当前已记录 $readingProgressCount 部漫画的阅读记录。",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+    SettingsGroupCard(strings.sectionReadingHistory) {
+        if (!conciseMode) {
+            Text(
+                text = if (strings.language == AppLanguage.EN) {
+                    "Currently tracking reading progress for $readingProgressCount titles."
+                } else {
+                    "当前已记录 $readingProgressCount 部漫画的阅读进度与历史。"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
         OutlinedButton(
             onClick = { showConfirmDialog = true },
             enabled = readingProgressCount > 0,
@@ -1230,8 +1372,13 @@ private fun ReadingProgressClearCard(
             Icon(Icons.Default.CleaningServices, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
             Text(
-                if (readingProgressCount > 0) "清空阅读进度与最近阅读 ($readingProgressCount 部)"
-                else "暂无阅读进度与最近阅读历史"
+                if (readingProgressCount > 0) {
+                    if (strings.language == AppLanguage.EN) {
+                        "Clear Progress & History ($readingProgressCount)"
+                    } else {
+                        "清空阅读进度与最近阅读 ($readingProgressCount 部)"
+                    }
+                } else strings.clearHistoryEmptyBtn
             )
         }
     }
@@ -1239,8 +1386,16 @@ private fun ReadingProgressClearCard(
     if (showConfirmDialog) {
         AlertDialog(
             onDismissRequest = { showConfirmDialog = false },
-            title = { Text("清空阅读进度与最近阅读历史？") },
-            text = { Text("将清空「最近阅读」历史并重置本地保存的 $readingProgressCount 部漫画阅读页码（回到第 1 页），不会删除漫画源文件与您的书签及画质偏好。") },
+            title = { Text(strings.clearHistoryTitle) },
+            text = {
+                Text(
+                    if (strings.language == AppLanguage.EN) {
+                        "Clears Recent History and resets progress for $readingProgressCount titles. Bookmarks and files are kept."
+                    } else {
+                        "将清空「最近阅读」历史并重置 $readingProgressCount 部漫画的阅读页码，不会删除源文件、书签与画质偏好。"
+                    }
+                )
+            },
             confirmButton = {
                 Button(
                     onClick = {
@@ -1248,11 +1403,11 @@ private fun ReadingProgressClearCard(
                         showConfirmDialog = false
                     }
                 ) {
-                    Text("确认清空")
+                    Text(strings.confirmClear)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showConfirmDialog = false }) { Text("取消") }
+                TextButton(onClick = { showConfirmDialog = false }) { Text(strings.cancel) }
             }
         )
     }
@@ -1307,10 +1462,12 @@ private fun AdvancedSettingsPage(
         }
     }
 
-    val exportFolderName = remember(preferences.backupExportDirUri) {
+    val strings = LocalAppStrings.current
+    val conciseMode = LocalConciseMode.current
+    val exportFolderName = remember(preferences.backupExportDirUri, strings.backupFolderUnset) {
         val raw = preferences.backupExportDirUri
         if (raw.isNullOrBlank()) {
-            "尚未设置（首次导出时将引导选择本地文件夹）"
+            strings.backupFolderUnset
         } else {
             runCatching {
                 val doc = DocumentFile.fromTreeUri(context, Uri.parse(raw))
@@ -1322,15 +1479,53 @@ private fun AdvancedSettingsPage(
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(if (conciseMode) 10.dp else 14.dp)
     ) {
         item {
-            SettingsGroupCard("备份存储文件夹") {
-                Text(
-                    text = "导出的 `.zip` 备份压缩包将保存在您指定的本地目录中，文件名自动采用导出操作时间戳。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+            SettingsGroupCard(strings.sectionDisplayLanguage) {
+                SwitchPreferenceRow(
+                    title = strings.conciseModeTitle,
+                    subtitle = strings.conciseModeDesc,
+                    checked = preferences.conciseMode,
+                    onCheckedChange = { viewModel.updateAdvancedUiSettings(conciseMode = it) },
+                    modifier = Modifier.testTag("switch_concise_mode")
                 )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Text(strings.languageTitle, style = MaterialTheme.typography.labelLarge)
+                if (!conciseMode) {
+                    Text(
+                        text = strings.languageDesc,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AppLanguage.entries.forEach { lang ->
+                        FilterChip(
+                            selected = preferences.appLanguage == lang,
+                            onClick = { viewModel.updateAdvancedUiSettings(appLanguage = lang) },
+                            label = { Text(lang.nativeLabel) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("app_language_${lang.name.lowercase()}")
+                        )
+                    }
+                }
+            }
+        }
+
+        item {
+            SettingsGroupCard(strings.sectionBackupFolder) {
+                if (!conciseMode) {
+                    Text(
+                        text = strings.backupFolderDesc,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     shape = RoundedCornerShape(10.dp),
@@ -1366,23 +1561,25 @@ private fun AdvancedSettingsPage(
                         .testTag("choose_backup_folder_button")
                 ) {
                     Text(
-                        if (preferences.backupExportDirUri.isNullOrBlank()) "选择本地备份文件夹"
-                        else "更改本地备份文件夹"
+                        if (preferences.backupExportDirUri.isNullOrBlank()) strings.chooseBackupFolder
+                        else strings.changeBackupFolder
                     )
                 }
             }
         }
 
         item {
-            SettingsGroupCard("数据导出 (.zip)") {
-                Text(
-                    text = "勾选需要打包导出的数据类别：",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                BackupCheckboxRow("已挂载的漫画目录来源", includeSources) { includeSources = it }
-                BackupCheckboxRow("阅读进度、收藏与书签记录", includeProgress) { includeProgress = it }
-                BackupCheckboxRow("应用常规、画质与手势偏好设置", includePrefs) { includePrefs = it }
+            SettingsGroupCard(strings.sectionBackupExport) {
+                if (!conciseMode) {
+                    Text(
+                        text = strings.backupExportDesc,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                BackupCheckboxRow(strings.backupSources, includeSources) { includeSources = it }
+                BackupCheckboxRow(strings.backupProgress, includeProgress) { includeProgress = it }
+                BackupCheckboxRow(strings.backupPrefs, includePrefs) { includePrefs = it }
 
                 Button(
                     onClick = {
@@ -1409,18 +1606,20 @@ private fun AdvancedSettingsPage(
                         Icon(Icons.Default.ImportExport, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                     }
-                    Text("导出选中数据为 ZIP 备份")
+                    Text(strings.exportZipBtn)
                 }
             }
         }
 
         item {
-            SettingsGroupCard("数据导入与恢复") {
-                Text(
-                    text = "从已导出的时间戳 `.zip` 备份文件中恢复数据，打开后可自由勾选需要导入的项目种类。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            SettingsGroupCard(strings.sectionBackupImport) {
+                if (!conciseMode) {
+                    Text(
+                        text = strings.backupImportDesc,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 FilledTonalButton(
                     onClick = {
                         importZipPicker.launch(
@@ -1432,7 +1631,7 @@ private fun AdvancedSettingsPage(
                         .fillMaxWidth()
                         .testTag("import_backup_zip_button")
                 ) {
-                    Text("选择备份文件 (.zip) 导入")
+                    Text(strings.importZipBtn)
                 }
             }
         }
@@ -1444,10 +1643,10 @@ private fun AdvancedSettingsPage(
         var impProgress by remember(m) { mutableStateOf(m.hasProgressAndBookmarks) }
         var impPrefs by remember(m) { mutableStateOf(m.hasAppPreferences) }
 
-        val timeText = remember(m.exportedAtEpochMs) {
+        val timeText = remember(m.exportedAtEpochMs, strings.unknown) {
             if (m.exportedAtEpochMs > 0L) {
                 SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date(m.exportedAtEpochMs))
-            } else "未知时间"
+            } else strings.unknown
         }
 
         val impSel = BackupDataSelection(
@@ -1458,25 +1657,25 @@ private fun AdvancedSettingsPage(
 
         AlertDialog(
             onDismissRequest = viewModel::dismissPendingImport,
-            title = { Text("选择要导入的数据类别") },
+            title = { Text(strings.importDialogTitle) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = "导出时间：$timeText · 版本 v${m.appVersion}",
+                        text = "$timeText · v${m.appVersion}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     if (m.hasSources) {
-                        BackupCheckboxRow("已挂载目录 (${m.sourceCount} 个)", impSources) { impSources = it }
+                        BackupCheckboxRow("${strings.backupSources} (${m.sourceCount})", impSources) { impSources = it }
                     }
                     if (m.hasProgressAndBookmarks) {
-                        BackupCheckboxRow("阅读进度 (${m.mangaProgressCount} 部) 与书签 (${m.bookmarkMangaCount} 部)", impProgress) {
+                        BackupCheckboxRow("${strings.backupProgress} (${m.mangaProgressCount} / ${m.bookmarkMangaCount})", impProgress) {
                             impProgress = it
                         }
                     }
                     if (m.hasAppPreferences) {
-                        BackupCheckboxRow("应用常规、画质与手势偏好", impPrefs) { impPrefs = it }
+                        BackupCheckboxRow(strings.backupPrefs, impPrefs) { impPrefs = it }
                     }
                 }
             },
@@ -1485,12 +1684,12 @@ private fun AdvancedSettingsPage(
                     enabled = impSel.hasAnySelected && !isBackupBusy,
                     onClick = { viewModel.confirmImportBackup(impSel) }
                 ) {
-                    Text("确认导入")
+                    Text(strings.confirmImport)
                 }
             },
             dismissButton = {
                 TextButton(onClick = viewModel::dismissPendingImport) {
-                    Text("取消")
+                    Text(strings.cancel)
                 }
             }
         )
@@ -1522,6 +1721,8 @@ private fun AboutSettingsPage(
     onOpenLicenses: () -> Unit
 ) {
     val context = LocalContext.current
+    val strings = LocalAppStrings.current
+    val conciseMode = LocalConciseMode.current
     val abiLabel by produceState(
         initialValue = AbiInfoHelper.formatBuildAbiFallback(BuildConfig.ABI_TARGET),
         key1 = context
@@ -1533,41 +1734,40 @@ private fun AboutSettingsPage(
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(if (conciseMode) 10.dp else 14.dp)
     ) {
         item {
-            SettingsGroupCard("拖鞋漫画 · Slipper Manga") {
+            SettingsGroupCard(strings.appBrandTitle) {
+                val versionPrefix = if (strings.language == AppLanguage.EN) "Version" else "版本"
                 val versionLine = if (abiLabel.isNotBlank()) {
-                    "版本：v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · ABI：$abiLabel"
+                    "$versionPrefix：v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · ABI：$abiLabel"
                 } else {
-                    "版本：v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
+                    "$versionPrefix：v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
                 }
                 Text(
                     versionLine,
                     style = MaterialTheme.typography.titleSmall,
                     fontFamily = MonoFontFamily
                 )
-                Text(
-                    "面向本地与私有局域网漫库设计的轻量高画质漫画阅读器。",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Text("支持协议与载体格式", style = MaterialTheme.typography.labelLarge)
-                Text(
-                    "• 漫画归档：ZIP / CBZ、RAR (RAR4 / RAR5) / CBR、7Z / CB7、PDF（支持高清与超清渲染）\n" +
-                        "• 目录直读：本地或局域网文件夹中的 JPG / PNG / WebP / GIF 等图片\n" +
-                        "• SMB / CIFS 局域网共享（自动协商最高 SMB 3.1.1）\n" +
-                        "• WebDAV、OPDS 1.2 / 2.0、LANraragi、FTP 与 HTTP 索引\n" +
-                        "• 本地 OpenGL ES 实时 Waifu2x 与 Anime4K 着色管线",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                if (!conciseMode) {
+                    Text(
+                        strings.aboutTagline,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Text(strings.aboutFormatsTitle, style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        strings.aboutFormatsBody,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
 
         item {
-            SettingsGroupCard("开源协议与第三方许可") {
+            SettingsGroupCard(strings.aboutLicenseTitle) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1578,23 +1778,51 @@ private fun AboutSettingsPage(
                         tint = MaterialTheme.colorScheme.primary
                     )
                     Text(
-                        text = "主项目基于 Apache License 2.0 开源",
+                        text = strings.aboutApacheLabel,
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Medium
                     )
                 }
-                Text(
-                    text = "自研源码基于 Apache-2.0 开源；RAR4 / RAR5 解析统一采用独立清洁室实现的 libarchive（BSD-2-Clause / libarchive-android Apache-2.0），不含专有 UnRAR 代码；Waifu2x 模型（nagadomi / lookx2）与 Anime4K 算法遵循 MIT 协议；内置字体遵循 SIL OFL-1.1。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                if (!conciseMode) {
+                    Text(
+                        text = strings.aboutLicenseBody,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 Spacer(modifier = Modifier.height(2.dp))
                 SettingsMenuCategoryItem(
-                    title = "查看第三方开源许可",
-                    subtitle = "共收录 ${OpenSourceLicenseRegistry.entries.size} 项依赖库、模型权重与字体许可全文",
+                    title = strings.viewLicensesBtn,
+                    subtitle = if (strings.language == AppLanguage.EN) {
+                        "${OpenSourceLicenseRegistry.entries.size} entries"
+                    } else {
+                        "共收录 ${OpenSourceLicenseRegistry.entries.size} 项依赖库、模型权重与字体许可全文"
+                    },
                     icon = Icons.Default.Gavel,
                     onClick = onOpenLicenses,
                     modifier = Modifier.testTag("about_open_source_licenses_button")
+                )
+                SettingsMenuCategoryItem(
+                    title = strings.aboutRepoTitle,
+                    subtitle = "https://github.com/yexun1995/slippermanga",
+                    icon = Icons.AutoMirrored.Filled.OpenInNew,
+                    onClick = {
+                        val repoUrl = "https://github.com/yexun1995/slippermanga"
+                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(repoUrl)).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        runCatching {
+                            context.startActivity(intent)
+                        }.onFailure {
+                            val msg = if (strings.language == AppLanguage.EN) {
+                                "No browser app found"
+                            } else {
+                                "未找到可用于打开链接的浏览器"
+                            }
+                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    modifier = Modifier.testTag("about_project_url_button")
                 )
             }
         }
@@ -1606,6 +1834,7 @@ private fun SettingsGroupCard(
     title: String,
     content: @Composable () -> Unit
 ) {
+    val conciseMode = LocalConciseMode.current
     Card(
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
@@ -1613,10 +1842,15 @@ private fun SettingsGroupCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(if (conciseMode) 14.dp else 16.dp),
+            verticalArrangement = Arrangement.spacedBy(if (conciseMode) 8.dp else 10.dp)
         ) {
-            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+            Text(
+                title,
+                style = if (conciseMode) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary
+            )
             content()
         }
     }
@@ -1655,6 +1889,8 @@ private fun SwitchPreferenceRow(
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val conciseMode = LocalConciseMode.current
+    val showSubtitle = !conciseMode && !subtitle.isNullOrBlank()
     Row(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1662,8 +1898,8 @@ private fun SwitchPreferenceRow(
     ) {
         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
             Text(title, style = MaterialTheme.typography.bodyMedium)
-            if (!subtitle.isNullOrBlank()) {
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (showSubtitle) {
+                Text(subtitle!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         Switch(checked = checked, onCheckedChange = onCheckedChange)
@@ -1677,6 +1913,7 @@ private fun ActionPickerDialog(
     onDismiss: () -> Unit,
     onSelect: (ReaderAction) -> Unit
 ) {
+    val strings = LocalAppStrings.current
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
@@ -1693,7 +1930,7 @@ private fun ActionPickerDialog(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = action.label,
+                            text = action.localizedLabel(strings),
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = if (action == selected) FontWeight.Bold else FontWeight.Normal,
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
@@ -1703,7 +1940,7 @@ private fun ActionPickerDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("关闭") }
+            TextButton(onClick = onDismiss) { Text(strings.close) }
         }
     )
 }

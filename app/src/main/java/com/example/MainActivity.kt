@@ -53,6 +53,8 @@ import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.ReaderScreen
 import com.example.ui.screens.RecentHistoryScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.theme.LocalAppStrings
+import com.example.ui.theme.LocalConciseMode
 import com.example.ui.theme.SlipperMangaTheme
 import com.example.ui.viewmodel.DirectoryBrowserViewModel
 import com.example.ui.viewmodel.LibraryViewModel
@@ -160,31 +162,34 @@ private fun SlipperMangaAppRoot(
         currentDest.hasRoute<DirectoryBrowserRoute>() ||
         currentDest.hasRoute<SettingsRoute>()
 
-    val tabs = remember {
+    val strings = LocalAppStrings.current
+    val conciseMode = LocalConciseMode.current
+
+    val tabs = remember(strings) {
         listOf(
             TopLevelTab(
-                label = "书架",
+                label = strings.navLibrary,
                 route = LibraryRoute,
                 selectedIcon = Icons.AutoMirrored.Filled.LibraryBooks,
                 unselectedIcon = Icons.AutoMirrored.Outlined.LibraryBooks,
                 testTag = "nav_library"
             ),
             TopLevelTab(
-                label = "最近阅读",
+                label = strings.navRecent,
                 route = RecentHistoryRoute,
                 selectedIcon = Icons.Filled.History,
                 unselectedIcon = Icons.Outlined.History,
                 testTag = "nav_recent_history"
             ),
             TopLevelTab(
-                label = "目录浏览",
+                label = strings.navDirectoryBrowser,
                 route = DirectoryBrowserRoute,
                 selectedIcon = Icons.Filled.FolderOpen,
                 unselectedIcon = Icons.Outlined.FolderOpen,
                 testTag = "nav_directory_browser"
             ),
             TopLevelTab(
-                label = "设置",
+                label = strings.navSettings,
                 route = SettingsRoute,
                 selectedIcon = Icons.Filled.Settings,
                 unselectedIcon = Icons.Outlined.Settings,
@@ -232,7 +237,10 @@ private fun SlipperMangaAppRoot(
                                         contentDescription = tab.label
                                     )
                                 },
-                                label = { Text(tab.label) },
+                                label = if (conciseMode) null else {
+                                    { Text(tab.label, maxLines = 1) }
+                                },
+                                alwaysShowLabel = !conciseMode,
                                 modifier = Modifier.testTag(tab.testTag)
                             )
                         }
@@ -264,7 +272,10 @@ private fun SlipperMangaAppRoot(
                                         contentDescription = tab.label
                                     )
                                 },
-                                label = { Text(tab.label) },
+                                label = if (conciseMode) null else {
+                                    { Text(tab.label, maxLines = 1) }
+                                },
+                                alwaysShowLabel = !conciseMode,
                                 modifier = Modifier.testTag(tab.testTag)
                             )
                         }

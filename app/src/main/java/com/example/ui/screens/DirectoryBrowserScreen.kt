@@ -138,6 +138,8 @@ import com.example.data.model.detectArchiveFormat
 import com.example.data.remote.OpdsEntry
 import com.example.data.remote.OpdsFeed
 import com.example.data.remote.OpdsSectionGroup
+import com.example.ui.theme.LocalAppStrings
+import com.example.ui.theme.LocalConciseMode
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.viewmodel.DirectoryBrowserUiState
 import com.example.ui.viewmodel.DirectoryBrowserViewModel
@@ -220,39 +222,32 @@ fun DirectoryBrowserScreen(
         browserViewModel.navigateUp()
     }
 
+    val strings = LocalAppStrings.current
+    val conciseMode = LocalConciseMode.current
     Column(modifier = modifier.fillMaxSize()) {
-        val topBarTitle = if (activeSource != null) {
-            val currentPathLabel = when (activeSource.protocol) {
-                SourceProtocol.OPDS -> browserState.opdsFeed?.title ?: "OPDS"
-                SourceProtocol.LANRARAGI -> "全部归档"
-                else -> browserState.pathStack.lastOrNull().orEmpty().substringAfterLast('/').ifBlank { "/" }
-            }
-            if (currentPathLabel == "/") activeSource.name else "${activeSource.name} · $currentPathLabel"
-        } else {
-            "目录浏览"
-        }
+        val topBarTitle = activeSource?.name ?: strings.navDirectoryBrowser
 
         UnifiedTopBar(
             title = topBarTitle,
             onBack = if (activeSource != null) {
                 { browserViewModel.navigateUp() }
             } else null,
-            backContentDescription = "返回上一级",
+            backContentDescription = strings.back,
             backTestTag = "dir_back_button"
         ) {
             if (activeSource != null) {
                 IconButton(onClick = { browserViewModel.exitToRoot() }) {
-                    Icon(Icons.Default.Home, contentDescription = "回到目录首页")
+                    Icon(Icons.Default.Home, contentDescription = strings.home)
                 }
                 IconButton(onClick = { browserViewModel.refreshCurrent() }) {
-                    Icon(Icons.Default.Refresh, contentDescription = "刷新当前目录")
+                    Icon(Icons.Default.Refresh, contentDescription = strings.refresh)
                 }
             }
             FilledTonalIconButton(
                 onClick = { showMountMenuSheet = true },
                 modifier = Modifier.testTag("open_mount_menu_button")
             ) {
-                Icon(Icons.Default.Add, contentDescription = "添加挂载目录")
+                Icon(Icons.Default.Add, contentDescription = strings.addMount)
             }
         }
 
@@ -289,7 +284,7 @@ fun DirectoryBrowserScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 if (localSources.isNotEmpty()) {
-                    item { DirectoryGroupHeader("本地漫画目录", localSources.size) }
+                    item { DirectoryGroupHeader(strings.dirGroupLocal, localSources.size) }
                     items(localSources, key = { it.id }) { src ->
                         MountedDirectoryRow(
                             source = src,
@@ -319,7 +314,7 @@ fun DirectoryBrowserScreen(
                 }
 
                 if (lanSources.isNotEmpty()) {
-                    item { DirectoryGroupHeader("局域网共享目录 (SMB / WebDAV / FTP / HTTP)", lanSources.size) }
+                    item { DirectoryGroupHeader(strings.dirGroupLan, lanSources.size) }
                     items(lanSources, key = { it.id }) { src ->
                         MountedDirectoryRow(
                             source = src,
@@ -350,7 +345,7 @@ fun DirectoryBrowserScreen(
                 }
 
                 if (onlineCatalogSources.isNotEmpty()) {
-                    item { DirectoryGroupHeader("在线漫库服务器 (OPDS / LANraragi)", onlineCatalogSources.size) }
+                    item { DirectoryGroupHeader(strings.dirGroupOnline, onlineCatalogSources.size) }
                     items(onlineCatalogSources, key = { it.id }) { src ->
                         MountedDirectoryRow(
                             source = src,
@@ -392,16 +387,22 @@ fun DirectoryBrowserScreen(
                                     .padding(20.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Text("暂无已挂载的漫画目录", style = MaterialTheme.typography.titleMedium)
-                                Text(
-                                    "点击右上角「+」添加本地文件夹，或挂载 SMBv3 NAS、WebDAV、OPDS 与 LANraragi 漫库。浏览目录时将自动按需缓存封面，并支持编辑已挂载目录的配置。",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                Text(strings.dirEmptyTitle, style = MaterialTheme.typography.titleMedium)
+                                if (!conciseMode) {
+                                    Text(
+                                        if (strings.language == com.example.data.model.AppLanguage.EN) {
+                                            "Tap \"+\" in the top-right corner to add a local folder or mount SMBv3, WebDAV, OPDS, or LANraragi."
+                                        } else {
+                                            "点击右上角「+」添加本地文件夹，或挂载 SMBv3 NAS、WebDAV、OPDS 与 LANraragi 漫库。浏览目录时将自动按需缓存封面，并支持编辑已挂载目录的配置。"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                                 Button(onClick = { showMountMenuSheet = true }) {
                                     Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text("立即添加目录")
+                                    Text(strings.addMount)
                                 }
                             }
                         }
